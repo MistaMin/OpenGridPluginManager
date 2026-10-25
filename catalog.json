@@ -1,0 +1,8 @@
+{
+  "plugins": [
+    { "repo": "MistaMin/HybridEQ", "name": "HybridEQ", "bundle": "HybridEQ" },
+    { "repo": "MistaMin/OpenPreamp", "name": "OpenPreamp", "bundle": "OpenPreamp" },
+    { "repo": "MistaMin/BlueChannel", "name": "Blue Channel", "bundle": "Blue Channel" },
+    { "repo": "MistaMin/TubeChannel", "name": "Tube Channel", "bundle": "Tube Channel" }
+  ]
+}

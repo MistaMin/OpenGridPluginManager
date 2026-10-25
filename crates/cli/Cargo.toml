@@ -1,0 +1,19 @@
+[package]
+name = "ogpm"
+description = "Command-line check of the OpenGrid plugin catalogue: installed versus latest public release."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ogpm"
+path = "src/main.rs"
+
+[dependencies]
+ogpm-manifest = { path = "../manifest" }
+ogpm-updater = { path = "../updater" }
+ogpm-scan = { path = "../scan" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

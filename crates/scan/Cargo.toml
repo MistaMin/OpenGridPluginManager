@@ -1,0 +1,16 @@
+[package]
+name = "ogpm-scan"
+description = "Finds installed OpenGrid plugin bundles and reads their versions (Info.plist, moduleinfo.json, PE VERSIONINFO)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+ogpm-manifest = { path = "../manifest" }
+plist = "1"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
