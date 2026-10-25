@@ -1,0 +1,519 @@
+//! What the app knows about each plugin, and what the window should offer for it. Pure logic:
+//! no threads, no windows, no network. The window reads these functions, and the background
+//! tasks write into the state through the messages in `tasks`.
+
+use ogpm_manifest::{changes_since, status, Arch, Asset, Kind, Platform, PluginRelease, Status, Version};
+use ogpm_scan::Installation;
+use serde::Deserialize;
+use std::path::PathBuf;
+
+/// Highlight lines shown in the detail panel, across all releases.
+pub const MAX_BULLETS: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Machine {
+    pub platform: Platform,
+    pub cpu: Arch,
+}
+
+impl Machine {
+    pub fn current() -> Machine {
+        let platform = if cfg!(target_os = "macos") {
+            Platform::MacOs
+        } else if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Linux
+        };
+        let cpu = if cfg!(target_arch = "aarch64") { Arch::Arm64 } else { Arch::X64 };
+        Machine { platform, cpu }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CatalogEntry {
+    pub repo: String,
+    pub name: String,
+    #[serde(default)]
+    pub bundle: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Catalog {
+    plugins: Vec<CatalogEntry>,
+}
+
+pub fn parse_catalog(json: &str) -> Result<Vec<CatalogEntry>, String> {
+    serde_json::from_str::<Catalog>(json).map(|c| c.plugins).map_err(|e| format!("catalog.json: {e}"))
+}
+
+#[derive(Clone, Debug)]
+pub enum Latest {
+    Unchecked,
+    Checking,
+    Ready(Box<PluginRelease>),
+    Failed(String),
+}
+
+impl Latest {
+    pub fn release(&self) -> Option<&PluginRelease> {
+        match self {
+            Latest::Ready(r) => Some(r),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Download {
+    Idle,
+    Running { asset: String, done: u64, total: u64 },
+    /// Downloaded and matched to its digest, kept at `path` until the user acts on it.
+    Verified { asset: String, path: PathBuf },
+    Failed { asset: String, reason: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonAction {
+    None,
+    Download,
+    Open,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ButtonPlan {
+    pub label: String,
+    pub action: ButtonAction,
+}
+
+fn none(label: impl Into<String>) -> ButtonPlan {
+    ButtonPlan { label: label.into(), action: ButtonAction::None }
+}
+
+/// The button for an installer: download it if it can be verified, or say why not.
+fn download_plan(installer: Option<&Asset>, verb: String) -> ButtonPlan {
+    match installer {
+        None => none("No installer for this system"),
+        Some(a) if a.sha256.is_none() => none("No checksum, cannot verify"),
+        Some(_) => ButtonPlan { label: verb, action: ButtonAction::Download },
+    }
+}
+
+/// The label for a verified file: installers open, anything else is shown in its folder.
+fn opened_label(kind: Option<Kind>) -> &'static str {
+    match kind {
+        Some(Kind::Pkg) | Some(Kind::Dmg) | Some(Kind::Msi) | Some(Kind::SetupExe) => "Open installer",
+        _ => "Show download",
+    }
+}
+
+fn percent(done: u64, total: u64) -> u64 {
+    if total == 0 {
+        0
+    } else {
+        (done.min(total) * 100) / total
+    }
+}
+
+/// The date part of an ISO 8601 timestamp such as `2026-10-17T16:29:01Z`.
+fn day(timestamp: &str) -> &str {
+    timestamp.get(..10).unwrap_or(timestamp)
+}
+
+#[derive(Clone, Debug)]
+pub struct Plugin {
+    pub name: String,
+    pub repo: String,
+    pub bundle: String,
+    /// None until the installed copies have been scanned.
+    pub installed: Option<Installation>,
+    pub latest: Latest,
+    /// Recent releases, newest first, for "changes since installed".
+    pub history: Vec<PluginRelease>,
+    pub download: Download,
+}
+
+impl Plugin {
+    pub fn new(entry: &CatalogEntry) -> Plugin {
+        Plugin {
+            name: entry.name.clone(),
+            repo: entry.repo.clone(),
+            bundle: entry.bundle.clone().unwrap_or_else(|| entry.name.clone()),
+            installed: None,
+            latest: Latest::Unchecked,
+            history: Vec::new(),
+            download: Download::Idle,
+        }
+    }
+
+    pub fn release(&self) -> Option<&PluginRelease> {
+        self.latest.release()
+    }
+
+    pub fn installed_version(&self) -> Option<Version> {
+        self.installed.as_ref().and_then(|i| i.version())
+    }
+
+    /// `None` until the installed copy has been scanned and, when it is installed, the latest
+    /// release is known.
+    pub fn status(&self) -> Option<Status> {
+        let installed = self.installed.as_ref()?;
+        if !installed.is_installed() {
+            return Some(Status::NotInstalled);
+        }
+        let release = self.release()?;
+        Some(status(self.installed_version().as_ref(), Some(&release.version)))
+    }
+
+    pub fn installer(&self, m: Machine) -> Option<&Asset> {
+        self.release()?.installer(m.platform, m.cpu)
+    }
+
+    /// The action button for this plugin. Download state takes priority over the version state.
+    pub fn action(&self, m: Machine) -> ButtonPlan {
+        let Some(release) = self.release() else {
+            return none(match self.latest {
+                Latest::Checking | Latest::Unchecked => "Checking...",
+                _ => "Check first",
+            });
+        };
+        let installer = self.installer(m);
+        match &self.download {
+            Download::Running { done, total, .. } => none(format!("Downloading {}%", percent(*done, *total))),
+            Download::Verified { .. } => ButtonPlan { label: opened_label(installer.map(|a| a.kind)).into(), action: ButtonAction::Open },
+            Download::Failed { .. } if installer.is_some() => ButtonPlan { label: "Retry download".into(), action: ButtonAction::Download },
+            _ => match self.status() {
+                Some(Status::UpToDate) | Some(Status::AheadOfRelease) => none("Up to date"),
+                Some(Status::UpdateAvailable) => download_plan(installer, format!("Update to {}", release.version)),
+                _ => download_plan(installer, format!("Install {}", release.version)),
+            },
+        }
+    }
+
+    /// Fraction of the current download that is done, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        match &self.download {
+            Download::Running { done, total, .. } if *total > 0 => (*done as f32 / *total as f32).clamp(0.0, 1.0),
+            Download::Verified { .. } => 1.0,
+            _ => 0.0,
+        }
+    }
+
+    /// One line for the list.
+    pub fn list_row(&self) -> String {
+        let latest = self.release().map(|r| r.version.to_string());
+        match (self.status(), latest) {
+            (Some(Status::NotInstalled), _) => match &self.latest {
+                Latest::Failed(_) => format!("{}   not installed, check failed", self.name),
+                _ => format!("{}   not installed", self.name),
+            },
+            (Some(Status::UpdateAvailable), Some(l)) => {
+                format!("{}   {} to {}", self.name, self.installed_version().map(|v| v.to_string()).unwrap_or_default(), l)
+            }
+            (Some(Status::UpToDate), Some(l)) => format!("{}   {}, up to date", self.name, l),
+            (Some(Status::AheadOfRelease), Some(l)) => format!("{}   newer than {}", self.name, l),
+            (Some(Status::Unknown), _) => format!("{}   installed, version unknown", self.name),
+            _ => match &self.latest {
+                Latest::Checking => format!("{}   checking...", self.name),
+                Latest::Failed(_) => format!("{}   check failed", self.name),
+                _ => format!("{}   not checked", self.name),
+            },
+        }
+    }
+
+    pub fn detail(&self, m: Machine) -> String {
+        let mut lines = vec![self.name.clone()];
+        lines.push(match &self.installed {
+            None => "Installed: scanning...".to_string(),
+            Some(i) if !i.is_installed() => "Installed: no".to_string(),
+            Some(i) => {
+                let version = i.version().map(|v| v.to_string()).unwrap_or_else(|| "version unreadable".into());
+                let formats: Vec<&str> = i.formats().iter().map(|f| f.label()).collect();
+                let mixed = if i.is_mixed() { ", formats differ" } else { "" };
+                format!("Installed: {} ({}{})", version, formats.join(", "), mixed)
+            }
+        });
+        lines.push(match &self.latest {
+            Latest::Ready(r) => format!("Latest: {} (published {})", r.version, r.published_at.as_deref().map(day).unwrap_or("unknown")),
+            Latest::Checking => "Latest: checking...".to_string(),
+            Latest::Unchecked => "Latest: not checked yet".to_string(),
+            Latest::Failed(e) => format!("Latest: unavailable. {e}"),
+        });
+        lines.push(
+            match self.status() {
+                Some(Status::NotInstalled) => "Status: not installed",
+                Some(Status::UpToDate) => "Status: up to date",
+                Some(Status::UpdateAvailable) => "Status: update available",
+                Some(Status::AheadOfRelease) => "Status: installed copy is newer than the release",
+                Some(Status::Unknown) => "Status: installed, version unknown",
+                None => "Status: waiting for a check",
+            }
+            .to_string(),
+        );
+        lines.push(String::new());
+
+        let mut bullets = 0;
+        let changes: Vec<PluginRelease> = match self.installed_version() {
+            Some(v) if self.status() == Some(Status::UpdateAvailable) => changes_since(&self.history, &v).into_iter().cloned().collect(),
+            _ => self.release().cloned().into_iter().collect(),
+        };
+        if self.status() == Some(Status::UpdateAvailable) {
+            lines.push(format!("Changes since {}:", self.installed_version().map(|v| v.to_string()).unwrap_or_default()));
+        } else {
+            lines.push("What's new:".to_string());
+        }
+        for r in &changes {
+            if changes.len() > 1 {
+                lines.push(r.version.to_string());
+            }
+            for h in &r.highlights {
+                if bullets >= MAX_BULLETS {
+                    break;
+                }
+                lines.push(format!("- {h}"));
+                bullets += 1;
+            }
+        }
+        if bullets == 0 && self.release().is_some() {
+            lines.push("No release notes published.".to_string());
+        }
+        if self.release().is_some() {
+            lines.push(String::new());
+            lines.push(match self.installer(m) {
+                Some(a) => format!("Installer: {} ({})", a.name, if a.sha256.is_some() { "checksum checked on download" } else { "no checksum" }),
+                None => "No installer for this system.".to_string(),
+            });
+        }
+        lines.join("\n")
+    }
+}
+
+/// The manager's own update state, from its own repository's releases.
+#[derive(Clone, Debug)]
+pub struct Manager {
+    pub current: Version,
+    pub repo: String,
+    pub latest: Latest,
+    pub download: Download,
+}
+
+impl Manager {
+    pub fn new(current: Version, repo: impl Into<String>) -> Manager {
+        Manager { current, repo: repo.into(), latest: Latest::Unchecked, download: Download::Idle }
+    }
+
+    pub fn release(&self) -> Option<&PluginRelease> {
+        self.latest.release()
+    }
+
+    pub fn update_available(&self) -> bool {
+        self.release().is_some_and(|r| r.version > self.current)
+    }
+
+    pub fn status_line(&self) -> String {
+        match &self.latest {
+            Latest::Unchecked | Latest::Checking => format!("Manager {}: checking for updates...", self.current),
+            Latest::Failed(e) => format!("Manager {}: could not check for updates ({e})", self.current),
+            Latest::Ready(r) if r.version > self.current => format!("Manager {}: version {} is available", self.current, r.version),
+            Latest::Ready(_) => format!("Manager {}: up to date", self.current),
+        }
+    }
+
+    pub fn action(&self, m: Machine) -> ButtonPlan {
+        match &self.download {
+            Download::Running { done, total, .. } => none(format!("Downloading {}%", percent(*done, *total))),
+            Download::Verified { .. } => ButtonPlan { label: "Open installer".into(), action: ButtonAction::Open },
+            Download::Failed { .. } if self.update_available() => ButtonPlan { label: "Retry download".into(), action: ButtonAction::Download },
+            _ => match self.release() {
+                Some(r) if r.version > self.current => download_plan(r.installer(m.platform, m.cpu), format!("Update manager to {}", r.version)),
+                Some(_) => none("Manager up to date"),
+                None => match self.latest {
+                    Latest::Failed(_) => none("Update check failed"),
+                    _ => none("Checking..."),
+                },
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ogpm_manifest::{resolve, RawRelease};
+    use ogpm_scan::{Bundle, Format, VersionSource};
+
+    fn machine_mac_arm() -> Machine {
+        Machine { platform: Platform::MacOs, cpu: Arch::Arm64 }
+    }
+
+    fn entry() -> CatalogEntry {
+        CatalogEntry { repo: "MistaMin/HybridEQ".into(), name: "HybridEQ".into(), bundle: None }
+    }
+
+    fn installed(version: Option<&str>) -> Installation {
+        let bundles = match version {
+            Some(v) => vec![Bundle {
+                format: Format::Vst3,
+                path: PathBuf::from("/x/HybridEQ.vst3"),
+                version: Some(Version::parse(v).unwrap()),
+                source: Some(VersionSource::InfoPlist),
+            }],
+            None => vec![],
+        };
+        Installation { name: "HybridEQ".into(), bundles }
+    }
+
+    /// A release with an installer for every platform and a real checksum.
+    fn release(tag: &str, highlights: &[&str]) -> PluginRelease {
+        let asset = |name: &str| ogpm_manifest::RawAsset {
+            name: name.into(),
+            url: format!("https://example.invalid/{name}"),
+            size: 10,
+            digest: Some("a".repeat(64)),
+        };
+        let raw = RawRelease {
+            tag: tag.into(),
+            body: format!("## What's new\n{}", highlights.iter().map(|h| format!("- {h}\n")).collect::<String>()),
+            published_at: Some("2026-10-17T16:29:01Z".into()),
+            assets: vec![asset("HybridEQ-Installer.pkg"), asset("HybridEQ-1.6.13-x64.msi")],
+            ..Default::default()
+        };
+        resolve("MistaMin/HybridEQ", &raw, None).unwrap()
+    }
+
+    fn checked(installed_version: Option<&str>, latest: PluginRelease) -> Plugin {
+        let mut p = Plugin::new(&entry());
+        p.installed = Some(installed(installed_version));
+        p.latest = Latest::Ready(Box::new(latest.clone()));
+        p.history = vec![latest];
+        p
+    }
+
+    #[test]
+    fn update_offers_an_update_button_and_lists_changes() {
+        let p = checked(Some("1.6.10"), release("v1.6.13", &["Avid AAX Format", "Direct Toggle Controls"]));
+        assert_eq!(p.status(), Some(Status::UpdateAvailable));
+        let plan = p.action(machine_mac_arm());
+        assert_eq!(plan, ButtonPlan { label: "Update to 1.6.13".into(), action: ButtonAction::Download });
+        assert_eq!(p.list_row(), "HybridEQ   1.6.10 to 1.6.13");
+        let detail = p.detail(machine_mac_arm());
+        assert!(detail.contains("Changes since 1.6.10:"));
+        assert!(detail.contains("- Avid AAX Format"));
+        assert!(detail.contains("Installer: HybridEQ-Installer.pkg (checksum checked on download)"));
+    }
+
+    #[test]
+    fn up_to_date_has_no_action() {
+        let p = checked(Some("1.6.13"), release("v1.6.13", &["x"]));
+        assert_eq!(p.action(machine_mac_arm()), none("Up to date"));
+        assert!(p.list_row().ends_with("up to date"));
+    }
+
+    #[test]
+    fn not_installed_offers_install_with_the_right_installer_for_the_machine() {
+        let p = checked(None, release("v1.6.13", &["x"]));
+        assert_eq!(p.status(), Some(Status::NotInstalled));
+        assert_eq!(p.action(machine_mac_arm()).label, "Install 1.6.13");
+        let win = Machine { platform: Platform::Windows, cpu: Arch::X64 };
+        assert_eq!(p.action(win).label, "Install 1.6.13", "the x64 MSI is the Windows installer");
+        let linux = Machine { platform: Platform::Linux, cpu: Arch::X64 };
+        assert_eq!(p.action(linux), none("No installer for this system"));
+    }
+
+    #[test]
+    fn unscanned_or_unchecked_plugins_say_what_they_are_waiting_for() {
+        let p = Plugin::new(&entry());
+        assert_eq!(p.status(), None);
+        assert_eq!(p.action(machine_mac_arm()), none("Checking..."));
+        assert_eq!(p.list_row(), "HybridEQ   not checked");
+        assert!(p.detail(machine_mac_arm()).contains("Status: waiting for a check"));
+    }
+
+    #[test]
+    fn a_failed_check_is_visible_and_offers_no_download() {
+        let mut p = Plugin::new(&entry());
+        p.installed = Some(installed(Some("1.6.10")));
+        p.latest = Latest::Failed("network error: timeout".into());
+        assert_eq!(p.action(machine_mac_arm()), none("Check first"));
+        assert_eq!(p.list_row(), "HybridEQ   check failed");
+        assert!(p.detail(machine_mac_arm()).contains("Latest: unavailable. network error: timeout"));
+    }
+
+    #[test]
+    fn download_progress_drives_the_button_and_the_bar() {
+        let mut p = checked(Some("1.6.10"), release("v1.6.13", &["x"]));
+        p.download = Download::Running { asset: "HybridEQ-Installer.pkg".into(), done: 25, total: 100 };
+        assert_eq!(p.action(machine_mac_arm()), none("Downloading 25%"));
+        assert!((p.progress() - 0.25).abs() < 1e-6);
+
+        p.download = Download::Verified { asset: "HybridEQ-Installer.pkg".into(), path: PathBuf::from("/d/x.pkg") };
+        assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Open installer".into(), action: ButtonAction::Open });
+        assert_eq!(p.progress(), 1.0);
+
+        p.download = Download::Failed { asset: "HybridEQ-Installer.pkg".into(), reason: "checksum".into() };
+        assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Retry download".into(), action: ButtonAction::Download });
+    }
+
+    #[test]
+    fn a_verified_zip_is_shown_in_its_folder_not_opened() {
+        let raw = RawRelease {
+            tag: "v1.0".into(),
+            assets: vec![ogpm_manifest::RawAsset { name: "Demo-1.0-windows-x64.zip".into(), url: "u".into(), size: 1, digest: Some("b".repeat(64)) }],
+            ..Default::default()
+        };
+        let rel = resolve("x/y", &raw, None).unwrap();
+        let mut p = checked(Some("0.9"), rel);
+        p.download = Download::Verified { asset: "x".into(), path: PathBuf::from("/d/x.zip") };
+        let win = Machine { platform: Platform::Windows, cpu: Arch::X64 };
+        assert_eq!(p.action(win).label, "Show download");
+    }
+
+    #[test]
+    fn a_release_without_checksums_is_not_offered_for_download() {
+        let raw = RawRelease {
+            tag: "v2.0".into(),
+            assets: vec![ogpm_manifest::RawAsset { name: "Demo-2.0.pkg".into(), url: "u".into(), size: 1, digest: None }],
+            ..Default::default()
+        };
+        let p = checked(Some("1.0"), resolve("x/y", &raw, None).unwrap());
+        assert_eq!(p.action(machine_mac_arm()), none("No checksum, cannot verify"));
+    }
+
+    #[test]
+    fn manager_update_is_offered_only_when_newer() {
+        let mut m = Manager::new(Version::parse("0.1.0").unwrap(), "MistaMin/OpenGridPluginManager");
+        m.latest = Latest::Ready(Box::new(release("v0.1.0", &["x"])));
+        assert!(!m.update_available());
+        assert_eq!(m.action(machine_mac_arm()), none("Manager up to date"));
+        assert_eq!(m.status_line(), "Manager 0.1.0: up to date");
+
+        m.latest = Latest::Ready(Box::new(release("v0.2.0", &["x"])));
+        assert!(m.update_available());
+        assert_eq!(m.action(machine_mac_arm()).label, "Update manager to 0.2.0");
+        assert_eq!(m.status_line(), "Manager 0.1.0: version 0.2.0 is available");
+    }
+
+    #[test]
+    fn manager_without_a_published_repo_reports_it() {
+        let mut m = Manager::new(Version::parse("0.1.0").unwrap(), "MistaMin/OpenGridPluginManager");
+        m.latest = Latest::Failed("GitHub answered 404: Not Found".into());
+        assert_eq!(m.action(machine_mac_arm()), none("Update check failed"));
+        assert!(m.status_line().contains("could not check for updates"));
+    }
+
+    #[test]
+    fn percent_and_day_helpers() {
+        assert_eq!(percent(1, 3), 33);
+        assert_eq!(percent(5, 0), 0);
+        assert_eq!(day("2026-10-17T16:29:01Z"), "2026-10-17");
+        assert_eq!(day("soon"), "soon");
+    }
+
+    #[test]
+    fn catalog_parses_with_optional_bundle_names() {
+        let c = parse_catalog(r#"{"plugins":[{"repo":"a/b","name":"B"},{"repo":"c/d","name":"Tube Channel","bundle":"Tube Channel"}]}"#).unwrap();
+        assert_eq!(c[0].bundle, None);
+        assert_eq!(c[1].bundle.as_deref(), Some("Tube Channel"));
+        assert!(parse_catalog("{").is_err());
+    }
+}

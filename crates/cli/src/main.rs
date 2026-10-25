@@ -61,7 +61,7 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
     let mut command = None;
     let mut target = None;
     let mut catalog = PathBuf::from("catalog.json");
-    let mut cache = default_cache_dir();
+    let mut cache = ogpm_updater::default_cache_dir();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -73,22 +73,6 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
         }
     }
     Ok(Options { command: command.unwrap_or_else(|| "check".to_string()), target, catalog, cache })
-}
-
-fn default_cache_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("OGPM_CACHE") {
-        return PathBuf::from(dir);
-    }
-    if cfg!(target_os = "macos") {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        return home.join("Library/Caches/OpenGrid Plugin Manager");
-    }
-    if cfg!(windows) {
-        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
-        return local.join("OpenGrid Plugin Manager").join("Cache");
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join(".cache").join("ogpm")
 }
 
 fn this_platform() -> Platform {

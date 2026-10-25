@@ -98,8 +98,13 @@ impl Client {
     /// Downloads `url` to `dest`. The file must match `sha256` (lower-case hex) or it is removed
     /// and [`Error::Checksum`] is returned. Returns the byte count.
     pub fn download(&self, url: &str, dest: &Path, sha256: &str) -> Result<u64, Error> {
+        self.download_with_progress(url, dest, sha256, &mut |_| {})
+    }
+
+    /// As [`Client::download`], calling `progress` with the running byte count as data arrives.
+    pub fn download_with_progress(&self, url: &str, dest: &Path, sha256: &str, progress: &mut dyn FnMut(u64)) -> Result<u64, Error> {
         let resp = self.request(url, false, None)?;
-        download::stream_verified(resp.into_reader(), dest, sha256)
+        download::stream_verified(resp.into_reader(), dest, sha256, progress)
     }
 
     fn api_text(&self, url: &str) -> Result<String, Error> {

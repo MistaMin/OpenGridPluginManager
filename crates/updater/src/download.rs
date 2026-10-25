@@ -8,8 +8,9 @@ use std::path::Path;
 
 /// Streams `reader` into `dest`, hashing as it goes. The data goes to `dest.part` first, and is
 /// renamed to `dest` only when the digest matches `expected` (lower-case hex). Otherwise the
-/// partial file is removed and [`Error::Checksum`] is returned.
-pub fn stream_verified(mut reader: impl Read, dest: &Path, expected: &str) -> Result<u64, Error> {
+/// partial file is removed and [`Error::Checksum`] is returned. `progress` receives the running
+/// byte count after each chunk.
+pub fn stream_verified(mut reader: impl Read, dest: &Path, expected: &str, progress: &mut dyn FnMut(u64)) -> Result<u64, Error> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -33,6 +34,7 @@ pub fn stream_verified(mut reader: impl Read, dest: &Path, expected: &str) -> Re
         hasher.update(&buf[..n]);
         out.write_all(&buf[..n])?;
         total += n as u64;
+        progress(total);
     }
     out.sync_all()?;
     drop(out);

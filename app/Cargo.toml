@@ -1,0 +1,28 @@
+[package]
+name = "ogpm-app"
+description = "OpenGrid Plugin Manager: the window, built on goodlookindri-shell."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ogpm-gui"
+path = "src/main.rs"
+
+[dependencies]
+ogpm-manifest = { path = "../crates/manifest" }
+ogpm-updater = { path = "../crates/updater" }
+ogpm-scan = { path = "../crates/scan" }
+goodlookindri = { path = "/Volumes/Developer/Dev Projects/instruments/GoodLookinDri" }
+goodlookindri-shell = { path = "/Volumes/Developer/Dev Projects/instruments/GoodLookinDri/shell" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+sha2 = "0.10"

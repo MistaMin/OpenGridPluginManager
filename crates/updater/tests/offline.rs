@@ -161,6 +161,26 @@ fn other_errors_keep_their_status() {
 }
 
 #[test]
+fn progress_reports_every_chunk_up_to_the_full_size() {
+    let payload = vec![7u8; 200_000];
+    let digest = hex(&Sha256::digest(&payload));
+    let served = payload.clone();
+    let server = serve(vec![("/dl/big.zip", Box::new(move |_: &Seen| Reply::ok(served.clone())))]);
+    let client = Client::new("ogpm-test").with_api_base(&server.base);
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("big.zip");
+
+    let mut reports = Vec::new();
+    let size = client
+        .download_with_progress(&format!("{}/dl/big.zip", server.base), &dest, &digest, &mut |n| reports.push(n))
+        .expect("verified");
+    assert_eq!(size, 200_000);
+    assert!(reports.len() > 1, "more than one report for a multi-chunk file");
+    assert!(reports.windows(2).all(|w| w[0] < w[1]), "reports only grow");
+    assert_eq!(*reports.last().unwrap(), 200_000);
+}
+
+#[test]
 fn bad_repository_names_fail_before_any_request() {
     let client = Client::new("ogpm-test").with_api_base("http://127.0.0.1:9");
     assert!(matches!(client.latest("HybridEQ"), Err(Error::BadRepo(_))));
