@@ -3,7 +3,7 @@
 
 use crate::checksum;
 use crate::classify::{classify, Arch, Classified, Kind, Platform};
-use crate::manifest::PluginManifest;
+use crate::manifest::{InstallEntry, Manifest};
 use crate::notes::{self, Source as NotesSource};
 use crate::version::Version;
 
@@ -41,6 +41,8 @@ pub struct Asset {
     pub kind: Kind,
     /// Minimum OS the build runs on, from the manifest. None when not stated.
     pub min_os: Option<Version>,
+    /// Where the archive's files go, from a schema 2 manifest. Empty otherwise.
+    pub installs: Vec<InstallEntry>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +88,7 @@ impl std::error::Error for ResolveError {}
 /// Builds the release model. `manifest` is the parsed `opengrid-manifest.json` for this release,
 /// if the release has one. Without it, highlights come from the notes and checksums come from the
 /// service's digests.
-pub fn resolve(repo: &str, raw: &RawRelease, manifest: Option<&PluginManifest>) -> Result<PluginRelease, ResolveError> {
+pub fn resolve(repo: &str, raw: &RawRelease, manifest: Option<&Manifest>) -> Result<PluginRelease, ResolveError> {
     if raw.draft {
         return Err(ResolveError::Draft);
     }
@@ -109,21 +111,15 @@ pub fn resolve(repo: &str, raw: &RawRelease, manifest: Option<&PluginManifest>) 
                 arch,
                 kind,
                 min_os: None,
+                installs: Vec::new(),
             }
         })
         .collect();
 
     let (highlights, highlight_source) = match manifest {
         Some(m) => {
-            for ma in &m.assets {
-                if let Some(asset) = assets.iter_mut().find(|a| a.name == ma.name) {
-                    asset.min_os = ma.min_os.as_deref().and_then(Version::parse);
-                    if let Some(sha) = ma.sha256.as_deref().and_then(checksum::normalise) {
-                        asset.sha256 = Some(sha);
-                    }
-                }
-            }
-            (m.highlights.clone(), HighlightSource::Manifest)
+            apply_manifest(&mut assets, m);
+            (m.highlights().to_vec(), HighlightSource::Manifest)
         }
         None => {
             let (items, src) = notes::highlights(&raw.body);
@@ -147,6 +143,32 @@ pub fn resolve(repo: &str, raw: &RawRelease, manifest: Option<&PluginManifest>) 
         notes_url: raw.html_url.clone(),
         assets,
     })
+}
+
+/// Copies what a manifest says about each file onto the matching asset: checksums, minimum OS and
+/// install paths. Files the manifest does not mention keep what the hosting service gave.
+fn apply_manifest(assets: &mut [Asset], manifest: &Manifest) {
+    match manifest {
+        Manifest::V1(m) => {
+            for ma in &m.assets {
+                if let Some(asset) = assets.iter_mut().find(|a| a.name == ma.name) {
+                    asset.min_os = ma.min_os.as_deref().and_then(Version::parse);
+                    if let Some(sha) = ma.sha256.as_deref().and_then(checksum::normalise) {
+                        asset.sha256 = Some(sha);
+                    }
+                }
+            }
+        }
+        Manifest::V2(m) => {
+            for archive in &m.archives {
+                if let Some(asset) = assets.iter_mut().find(|a| a.name == archive.name) {
+                    asset.min_os = Version::parse(&archive.min_os);
+                    asset.sha256 = checksum::normalise(&archive.sha256);
+                    asset.installs = archive.installs.clone();
+                }
+            }
+        }
+    }
 }
 
 impl PluginRelease {

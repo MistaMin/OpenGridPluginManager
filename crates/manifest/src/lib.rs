@@ -9,6 +9,6 @@ pub mod notes;
 pub mod version;
 
 pub use classify::{Arch, Kind, Platform};
-pub use manifest::{ManifestError, PluginManifest, SCHEMA};
+pub use manifest::{parse_any, ArchiveEntry, InstallEntry, Manifest, ManifestError, ManifestV2, PluginManifest, SCHEMA, SCHEMA_BUNDLES};
 pub use model::{changes_since, resolve, status, Asset, HighlightSource, PluginRelease, RawAsset, RawRelease, ResolveError, Status};
 pub use version::Version;

@@ -1,0 +1,40 @@
+{
+  "schema": 2,
+  "plugin": "Blue Channel",
+  "version": "1.0.0",
+  "released": "2026-10-26",
+  "highlights": [
+    "Universal macOS bundles",
+    "Second item"
+  ],
+  "archives": [
+    {
+      "os": "macos",
+      "arch": [
+        "universal"
+      ],
+      "min_os": "11.0",
+      "name": "Blue-Channel-1.0.0-macos-bundles.zip",
+      "size": 3967,
+      "sha256": "107a8c7ea664940d4b95be9319e62f6c0140f2a8b16234dcaca9efe181e7193a",
+      "installs": [
+        {
+          "format": "vst3",
+          "path": "Library/Audio/Plug-Ins/VST3/Blue Channel.vst3"
+        },
+        {
+          "format": "au",
+          "path": "Library/Audio/Plug-Ins/Components/Blue Channel.component"
+        },
+        {
+          "format": "clap",
+          "path": "Library/Audio/Plug-Ins/CLAP/Blue Channel.clap"
+        },
+        {
+          "format": "lv2",
+          "path": "Library/Audio/Plug-Ins/LV2/Blue Channel.lv2"
+        }
+      ]
+    }
+  ]
+}

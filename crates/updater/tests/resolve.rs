@@ -115,3 +115,28 @@ fn status_compares_installed_with_latest() {
     assert_eq!(status(Some(&v("1.6.13")), Some(&v("1.6.13.0"))), Status::UpToDate);
     assert_eq!(status(Some(&v("1.7.0")), Some(&v("1.6.13"))), Status::AheadOfRelease);
 }
+
+#[test]
+fn a_schema_2_manifest_points_the_installer_at_its_bundle_zip() {
+    use ogpm_manifest::{parse_any, Manifest};
+    let manifest = parse_any(&load("BlueChannel-bundles-schema2.json")).expect("schema 2 parses");
+    assert!(matches!(manifest, Manifest::V2(_)));
+    let raw = ogpm_manifest::RawRelease {
+        tag: "v1.0.0".into(),
+        assets: vec![ogpm_manifest::RawAsset {
+            name: "Blue-Channel-1.0.0-macos-bundles.zip".into(),
+            url: "https://example.invalid/bundles.zip".into(),
+            size: 3967,
+            digest: None,
+        }],
+        ..Default::default()
+    };
+    let rel = resolve("MistaMin/BlueChannel", &raw, Some(&manifest)).expect("resolves");
+    assert_eq!(rel.highlight_source, HighlightSource::Manifest);
+    let zip = rel.installer(Platform::MacOs, Arch::Arm64).expect("the bundle zip is the macOS installer");
+    assert_eq!(zip.name, "Blue-Channel-1.0.0-macos-bundles.zip");
+    assert_eq!(zip.sha256.as_deref(), Some("107a8c7ea664940d4b95be9319e62f6c0140f2a8b16234dcaca9efe181e7193a"));
+    assert_eq!(zip.min_os.as_ref().map(|v| v.to_string()).as_deref(), Some("11.0"));
+    assert_eq!(zip.installs.len(), 4);
+    assert_eq!(zip.installs[0].path, "Library/Audio/Plug-Ins/VST3/Blue Channel.vst3");
+}

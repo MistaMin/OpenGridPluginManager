@@ -5,7 +5,7 @@ use crate::cache::Cache;
 use crate::download;
 use crate::error::Error;
 use crate::json;
-use ogpm_manifest::{checksum, manifest, PluginManifest, RawRelease};
+use ogpm_manifest::{checksum, manifest, Manifest, RawRelease};
 use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
@@ -62,12 +62,12 @@ impl Client {
     }
 
     /// The parsed `opengrid-manifest.json` attached to `release`, or None if it has none.
-    pub fn manifest(&self, release: &RawRelease) -> Result<Option<PluginManifest>, Error> {
+    pub fn manifest(&self, release: &RawRelease) -> Result<Option<Manifest>, Error> {
         let Some(asset) = release.assets.iter().find(|a| a.name == MANIFEST_ASSET) else {
             return Ok(None);
         };
         let text = self.download_text(&asset.url)?;
-        manifest::parse(&text).map(Some).map_err(|e| Error::Json(e.to_string()))
+        manifest::parse_any(&text).map(Some).map_err(|e| Error::Json(e.to_string()))
     }
 
     /// Fills in missing digests from checksum files on the release: `<file>.sha256` or a listing
