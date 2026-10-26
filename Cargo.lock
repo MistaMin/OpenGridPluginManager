@@ -249,10 +249,12 @@ dependencies = [
 [[package]]
 name = "goodlookindri"
 version = "0.1.0"
+source = "git+https://github.com/MistaMin/GoodLookinDri?rev=d8311fa#d8311fa02d7035c08dcdfa39a13b12e5398b6a5e"
 
 [[package]]
 name = "goodlookindri-shell"
 version = "0.1.0"
+source = "git+https://github.com/MistaMin/GoodLookinDri?rev=d8311fa#d8311fa02d7035c08dcdfa39a13b12e5398b6a5e"
 dependencies = [
  "fontdue",
  "goodlookindri",

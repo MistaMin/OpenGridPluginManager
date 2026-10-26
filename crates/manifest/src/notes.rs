@@ -61,7 +61,7 @@ fn summarise_bullet(text: &str) -> String {
     if let Some(rest) = text.strip_prefix("**") {
         if let Some((title, _)) = rest.split_once("**") {
             if !title.trim().is_empty() {
-                return truncate(&plain_text(title).trim_end_matches(':').trim().to_string());
+                return truncate(plain_text(title).trim_end_matches(':').trim());
             }
         }
     }

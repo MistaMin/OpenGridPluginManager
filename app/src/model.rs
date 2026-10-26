@@ -119,11 +119,7 @@ fn opened_label(kind: Option<Kind>) -> &'static str {
 }
 
 fn percent(done: u64, total: u64) -> u64 {
-    if total == 0 {
-        0
-    } else {
-        (done.min(total) * 100) / total
-    }
+    (done.min(total) * 100).checked_div(total).unwrap_or(0)
 }
 
 /// The date part of an ISO 8601 timestamp such as `2026-10-17T16:29:01Z`.

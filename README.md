@@ -40,6 +40,11 @@ The manager checks its own repository (`OGPM_SELF_REPO`, default `MistaMin/OpenG
 and offers its installer the same way. That repository is not published yet, so the line says it
 could not be checked.
 
+## Building
+
+The window depends on goodlookindri-shell and goodlookindri from `MistaMin/GoodLookinDri` (private),
+pinned to revision `d8311fa`. You need git access to that repository.
+
 ## Try it
 
 ```sh
