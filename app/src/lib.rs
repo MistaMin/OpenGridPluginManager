@@ -4,5 +4,6 @@
 pub mod app;
 pub mod demo;
 pub mod handoff;
+pub mod install;
 pub mod model;
 pub mod tasks;

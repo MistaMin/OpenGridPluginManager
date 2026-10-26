@@ -77,7 +77,18 @@ pub enum Download {
 pub enum ButtonAction {
     None,
     Download,
+    /// Opens a verified installer, or shows a verified file in its folder.
     Open,
+    /// Installs a verified bundle archive into the system folders.
+    Install,
+}
+
+/// Progress of installing a verified archive into the system folders.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallState {
+    Idle,
+    Running,
+    Failed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,6 +142,7 @@ pub struct Plugin {
     /// Recent releases, newest first, for "changes since installed".
     pub history: Vec<PluginRelease>,
     pub download: Download,
+    pub install: InstallState,
 }
 
 impl Plugin {
@@ -143,7 +155,13 @@ impl Plugin {
             latest: Latest::Unchecked,
             history: Vec::new(),
             download: Download::Idle,
+            install: InstallState::Idle,
         }
+    }
+
+    /// The bundle archive for this machine: an installer that lists where its files go.
+    pub fn archive(&self, m: Machine) -> Option<&Asset> {
+        self.installer(m).filter(|a| !a.installs.is_empty())
     }
 
     pub fn release(&self) -> Option<&PluginRelease> {
@@ -178,6 +196,13 @@ impl Plugin {
             });
         };
         let installer = self.installer(m);
+        if self.install == InstallState::Running {
+            return none("Installing...");
+        }
+        if self.archive(m).is_some() && (matches!(self.download, Download::Verified { .. }) || matches!(self.install, InstallState::Failed(_))) {
+            // A verified archive installs directly; a failed install may be tried again.
+            return ButtonPlan { label: format!("Install {}", release.version), action: ButtonAction::Install };
+        }
         match &self.download {
             Download::Running { done, total, .. } => none(format!("Downloading {}%", percent(*done, *total))),
             Download::Verified { .. } => ButtonPlan { label: opened_label(installer.map(|a| a.kind)).into(), action: ButtonAction::Open },
@@ -499,6 +524,32 @@ mod tests {
         m.latest = Latest::Failed("GitHub answered 404: Not Found".into());
         assert_eq!(m.action(machine_mac_arm()), none("Update check failed"));
         assert!(m.status_line().contains("could not check for updates"));
+    }
+
+    fn archive_release() -> PluginRelease {
+        let json = r#"{"schema": 2, "plugin": "Demo", "version": "1.1", "highlights": [],
+          "archives": [{"os": "macos", "arch": ["universal"], "min_os": "11.0", "name": "Demo-1.1-macos-bundles.zip",
+            "size": 10, "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "installs": [{"format": "vst3", "path": "Library/Audio/Plug-Ins/VST3/Demo.vst3"}]}]}"#;
+        let manifest = ogpm_manifest::parse_any(json).unwrap();
+        let raw = RawRelease {
+            tag: "v1.1".into(),
+            assets: vec![ogpm_manifest::RawAsset { name: "Demo-1.1-macos-bundles.zip".into(), url: "u".into(), size: 10, digest: None }],
+            ..Default::default()
+        };
+        resolve("x/y", &raw, Some(&manifest)).unwrap()
+    }
+
+    #[test]
+    fn a_verified_bundle_archive_installs_directly() {
+        let mut p = checked(Some("1.0"), archive_release());
+        assert!(p.archive(machine_mac_arm()).is_some());
+        p.download = Download::Verified { asset: "x".into(), path: PathBuf::from("/d/x.zip") };
+        assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Install 1.1".into(), action: ButtonAction::Install });
+        p.install = InstallState::Running;
+        assert_eq!(p.action(machine_mac_arm()), none("Installing..."));
+        p.install = InstallState::Failed("admin cancelled".into());
+        assert_eq!(p.action(machine_mac_arm()).action, ButtonAction::Install, "a failed install can be retried");
     }
 
     #[test]

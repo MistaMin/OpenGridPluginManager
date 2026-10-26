@@ -269,3 +269,92 @@ fn the_check_button_is_inert_in_demo_mode() {
     click(&mut app, CHECK_BUTTON.0, CHECK_BUTTON.1);
     assert!(app.status().starts_with("Demo data"));
 }
+
+/// A schema 2 release whose one archive is `zip_bytes`, served from the local server.
+fn bundle_release(base: &str, zip_name: &str, zip_bytes: &[u8]) -> ogpm_manifest::PluginRelease {
+    let manifest_json = format!(
+        r#"{{"schema": 2, "plugin": "Demo", "version": "1.1", "highlights": ["Bundles"],
+          "archives": [{{"os": "macos", "arch": ["universal"], "min_os": "11.0", "name": "{zip_name}",
+            "size": {}, "sha256": "{}",
+            "installs": [{{"format": "vst3", "path": "Library/Audio/Plug-Ins/VST3/Demo.vst3"}}]}}]}}"#,
+        zip_bytes.len(),
+        hex(&Sha256::digest(zip_bytes))
+    );
+    let manifest = ogpm_manifest::parse_any(&manifest_json).unwrap();
+    let raw = RawRelease {
+        tag: "v1.1".into(),
+        assets: vec![RawAsset { name: zip_name.into(), url: format!("{base}/dl/{zip_name}"), size: zip_bytes.len() as u64, digest: None }],
+        ..Default::default()
+    };
+    resolve("MistaMin/Demo", &raw, Some(&manifest)).unwrap()
+}
+
+fn demo_bundle_zip() -> Vec<u8> {
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("Library/Audio/Plug-Ins/VST3/Demo.vst3/Contents/MacOS/Demo", "binary 1.1"),
+            ("Library/Application Support/Demo/Licenses/LICENSE.txt", "MIT"),
+        ] {
+            use std::io::Write;
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    buf
+}
+
+fn pump_to_verified(app: &mut GuiApp) {
+    pump_until(app, "the archive download", |a| matches!(a.plugins()[0].download, ogpm_app::model::Download::Verified { .. }));
+}
+
+#[test]
+fn a_verified_archive_installs_into_the_install_root_and_reports_it() {
+    let zip_bytes = demo_bundle_zip();
+    let zip_name = "Demo-1.1-macos-bundles.zip";
+    let base = serve(vec![(format!("/dl/{zip_name}"), zip_bytes.clone())]);
+    let scratch = tempfile::tempdir().unwrap();
+    let client = Client::new("ogpm-flows").with_api_base(base.clone()).with_cache(Cache::new(scratch.path()));
+    let (mut work, rx) = channel_work(Arc::new(client), Arc::new(Roots::new(vec![])), scratch.path().join("downloads"), MAC);
+    let install_root = scratch.path().join("system");
+    work.install_root = install_root.clone();
+    work.elevate = false;
+    let plugin = plugin_with(bundle_release(&base, zip_name, &zip_bytes), "1.0");
+    let mut app = GuiApp::with_work(vec![plugin], manager_for("x/y"), work, rx, false);
+
+    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    pump_to_verified(&mut app);
+    assert_eq!(app.button_label(id::ACTION).unwrap(), "Install 1.1");
+
+    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    assert_eq!(app.button_label(id::ACTION).unwrap(), "Installing...");
+    pump_until(&mut app, "the install", |a| !matches!(a.plugins()[0].install, ogpm_app::model::InstallState::Running));
+
+    assert!(app.status().starts_with("Installed Demo 1.1"), "{}", app.status());
+    assert_eq!(std::fs::read_to_string(install_root.join("Library/Audio/Plug-Ins/VST3/Demo.vst3/Contents/MacOS/Demo")).unwrap(), "binary 1.1");
+    assert!(install_root.join("Library/Application Support/Demo/Licenses/LICENSE.txt").exists(), "resources come too");
+}
+
+#[test]
+fn a_dry_run_describes_the_install_and_changes_nothing() {
+    let zip_bytes = demo_bundle_zip();
+    let zip_name = "Demo-1.1-macos-bundles.zip";
+    let base = serve(vec![(format!("/dl/{zip_name}"), zip_bytes.clone())]);
+    let scratch = tempfile::tempdir().unwrap();
+    let client = Client::new("ogpm-flows").with_api_base(base.clone()).with_cache(Cache::new(scratch.path()));
+    let (mut work, rx) = channel_work(Arc::new(client), Arc::new(Roots::new(vec![])), scratch.path().join("downloads"), MAC);
+    let install_root = scratch.path().join("system");
+    work.install_root = install_root.clone();
+    work.elevate = false;
+    let plugin = plugin_with(bundle_release(&base, zip_name, &zip_bytes), "1.0");
+    let mut app = GuiApp::with_work(vec![plugin], manager_for("x/y"), work, rx, true);
+
+    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    pump_to_verified(&mut app);
+    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    assert!(app.status().starts_with("(dry run) would install 1 bundle(s)"), "{}", app.status());
+    assert!(!install_root.exists(), "nothing was written to the install root");
+}

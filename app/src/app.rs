@@ -3,7 +3,7 @@
 //! hand-offs and state changes. Background results arrive on the tick and are applied here.
 
 use crate::handoff::{self, Command};
-use crate::model::{ButtonAction, CatalogEntry, Download, Latest, Machine, Manager, Plugin};
+use crate::model::{ButtonAction, CatalogEntry, Download, InstallState, Latest, Machine, Manager, Plugin};
 use crate::tasks::{self, Msg, Target, Work};
 use goodlookindri::color::Color;
 use goodlookindri::hardware::draw_panel;
@@ -164,7 +164,9 @@ impl GuiApp {
                     }
                     Err(e) => p.latest = Latest::Failed(e),
                 }
-                if self.plugins.iter().all(|p| !matches!(p.latest, Latest::Checking | Latest::Unchecked)) {
+                // Only the check's own status is replaced; an install result stays until the next action.
+                let all_done = self.plugins.iter().all(|p| !matches!(p.latest, Latest::Checking | Latest::Unchecked));
+                if all_done && self.status.starts_with("Checking") {
                     self.status = "Checked all plugins.".into();
                 }
             }
@@ -178,6 +180,24 @@ impl GuiApp {
                 let slot = self.download_mut(target);
                 if let Download::Running { asset, .. } = slot {
                     *slot = Download::Running { asset: asset.clone(), done, total };
+                }
+            }
+            Msg::Installed { idx, result } => {
+                let Some(p) = self.plugins.get_mut(idx) else { return };
+                match result {
+                    Ok(()) => {
+                        p.install = InstallState::Idle;
+                        p.download = Download::Idle;
+                        let version = p.release().map(|r| r.version.to_string()).unwrap_or_default();
+                        self.status = format!("Installed {} {}.", p.name, version);
+                        if let Some(work) = self.work.clone() {
+                            tasks::check_plugin(&work, idx, &p.name, &p.repo, &p.bundle);
+                        }
+                    }
+                    Err(reason) => {
+                        p.install = InstallState::Failed(reason.clone());
+                        self.status = format!("Install failed: {reason}");
+                    }
                 }
             }
             Msg::Downloaded { target, asset, result } => {
@@ -299,6 +319,7 @@ impl GuiApp {
                     ButtonAction::None => {}
                     ButtonAction::Download => self.start_download(Target::Plugin(self.selected), &repo, &version, installer),
                     ButtonAction::Open => self.open_download(Target::Plugin(self.selected)),
+                    ButtonAction::Install => self.start_install(self.selected),
                 }
             }
             id::MANAGER => {
@@ -313,6 +334,8 @@ impl GuiApp {
                         }
                     }
                     ButtonAction::Open => self.open_download(Target::Manager),
+                    // The manager's own update is an installer hand-off, not a bundle install.
+                    ButtonAction::Install => {}
                 }
             }
             id::QUIT => std::process::exit(0),
@@ -333,6 +356,37 @@ impl GuiApp {
         self.status = format!("Downloading {}...", asset.name);
         *self.download_mut(target) = Download::Running { asset: asset.name.clone(), done: 0, total: asset.size };
         tasks::download(&work, target, repo, version, &asset);
+    }
+
+    fn start_install(&mut self, idx: usize) {
+        let m = self.machine;
+        let Some(p) = self.plugins.get(idx) else { return };
+        let Some(archive) = p.archive(m).cloned() else { return };
+        let path = match &p.download {
+            Download::Verified { path, .. } => path.clone(),
+            _ => return,
+        };
+        let root = match &self.work {
+            Some(w) => w.install_root.clone(),
+            None => crate::install::system_root(m.platform),
+        };
+        if self.dry_run {
+            self.status = format!(
+                "(dry run) would install {} bundle(s) from {} into {} with administrator rights.",
+                archive.installs.len(),
+                path.display(),
+                root.display()
+            );
+            return;
+        }
+        let Some(work) = self.work.clone() else {
+            self.status = "Demo data: installs are off in this mode.".into();
+            return;
+        };
+        let name = p.name.clone();
+        self.plugins[idx].install = InstallState::Running;
+        self.status = format!("Installing {name}. If a system prompt appears, approve it there.");
+        tasks::install_archive(&work, idx, path, archive.installs.clone());
     }
 
     fn open_download(&mut self, target: Target) {

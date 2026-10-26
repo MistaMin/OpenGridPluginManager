@@ -22,6 +22,7 @@ goodlookindri = { path = "/Volumes/Developer/Dev Projects/instruments/GoodLookin
 goodlookindri-shell = { path = "/Volumes/Developer/Dev Projects/instruments/GoodLookinDri/shell" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"
