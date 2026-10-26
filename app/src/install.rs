@@ -38,6 +38,13 @@ pub fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
         }
         let mut f = fs::File::create(&out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
         io::copy(&mut entry, &mut f).map_err(|e| e.to_string())?;
+        drop(f);
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            // Keep the executable bit: plugin binaries must stay runnable.
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&out, fs::Permissions::from_mode(mode & 0o777)).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
@@ -93,9 +100,9 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// The macOS install script. `restart_audio` restarts the audio unit registrar so hosts see the
-/// new unit; it is off for test roots.
-pub fn mac_script(staging: &Path, copies: &[Copy], roots: &[String], root: &Path, restart_audio: bool) -> String {
+/// The macOS install script. `system` is true for the real system root: the staged files become
+/// root-owned, and the audio unit registrar restarts so hosts see the new unit. Test roots pass false.
+pub fn mac_script(staging: &Path, copies: &[Copy], roots: &[String], root: &Path, system: bool) -> String {
     let mut s = String::from("#!/bin/sh\nset -e\n");
     for c in copies {
         s.push_str(&format!("rm -rf {}\n", sh_quote(&c.dest.to_string_lossy())));
@@ -103,10 +110,14 @@ pub fn mac_script(staging: &Path, copies: &[Copy], roots: &[String], root: &Path
     for top in roots {
         let from = staging.join(top);
         let to = root.join(top);
+        // ditto keeps the owner and mode it finds, so on the system root the staged files become root-owned first.
+        if system {
+            s.push_str(&format!("chown -R root:wheel {}\n", sh_quote(&from.to_string_lossy())));
+        }
         s.push_str(&format!("mkdir -p {}\n", sh_quote(&to.to_string_lossy())));
         s.push_str(&format!("ditto {} {}\n", sh_quote(&from.to_string_lossy()), sh_quote(&to.to_string_lossy())));
     }
-    if restart_audio {
+    if system {
         s.push_str("/usr/bin/killall -9 AudioComponentRegistrar 2>/dev/null || true\n");
     }
     s
@@ -227,6 +238,8 @@ mod tests {
         let s = mac_script(staged, &copies, &["Library".into()], Path::new("/r"), false);
         assert!(s.contains("rm -rf '/r/Library/VST3/X.vst3'"));
         assert!(s.contains("ditto '/stage/Library' '/r/Library'"));
+        assert!(!s.contains("chown"), "test roots are not chowned");
+        assert!(mac_script(staged, &copies, &["Library".into()], Path::new("/"), true).contains("chown -R root:wheel '/stage/Library'"));
         assert!(!s.contains("killall"));
         assert!(mac_script(staged, &copies, &["Library".into()], Path::new("/"), true).contains("AudioComponentRegistrar"));
     }
@@ -243,6 +256,23 @@ mod tests {
 
     /// The real script, run against a temporary root: an old copy is replaced, a file that is not in
     /// the archive stays, and the new copy is complete.
+    #[cfg(unix)]
+    #[test]
+    fn extraction_keeps_the_executable_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("exec.zip");
+        let file = fs::File::create(&archive).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file("Library/Audio/Plug-Ins/VST3/X.vst3/Contents/MacOS/X", zip::write::SimpleFileOptions::default().unix_permissions(0o755)).unwrap();
+        zip.write_all(b"#!/bin/sh\n").unwrap();
+        zip.finish().unwrap();
+        let out = dir.path().join("out");
+        extract(&archive, &out).unwrap();
+        let mode = fs::metadata(out.join("Library/Audio/Plug-Ins/VST3/X.vst3/Contents/MacOS/X")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "executable bits kept");
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_mac_script_replaces_an_old_bundle_in_a_test_root() {
