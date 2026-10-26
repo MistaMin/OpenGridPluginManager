@@ -23,11 +23,18 @@ cargo run -p ogpm-app --bin ogpm-gui -- --demo       # fixed data, no network
 cargo run -p ogpm-app --bin ogpm-gui -- --dry-run    # installers are printed, not opened
 ```
 
-Pressing **Install** or **Update** downloads the installer, checks its SHA-256 against the
-release's digest, and keeps it only if the digest matches. The button then becomes **Open
-installer**, which hands the file to the system: `open` on macOS (the Installer app asks for
-approval), `msiexec` for an MSI or running a setup EXE on Windows. Zip downloads are shown in
-their folder. The app never runs an installer silently and never asks for a password.
+Pressing **Install** or **Update** downloads the file and checks its SHA-256 against the release's
+digest. It is kept only if the digest matches.
+
+- **Bundle archives** (schema 2 manifest, the new release format): the button becomes **Install
+  X**. The app unpacks the archive and copies each bundle into the system plugin folders, replacing
+  the old copy. macOS asks for the administrator password in its own dialog; Windows asks through
+  UAC. The app never sees the password, and it checks the installed copy again afterwards.
+- **Older releases** (PKG, DMG, MSI or setup EXE): the button becomes **Open installer**, which
+  hands the file to the system (`open`, `msiexec`, or the setup EXE). The installer asks for
+  approval. Zip files are shown in their folder.
+
+The app never runs an installer silently.
 
 The manager checks its own repository (`OGPM_SELF_REPO`, default `MistaMin/OpenGridPluginManager`)
 and offers its installer the same way. That repository is not published yet, so the line says it
@@ -67,6 +74,10 @@ with `crates/scan/tests/fixtures/make.sh`.
   (checks, a verified update, a checksum failure, a missing checksum), and a live window smoke run.
   Installers were not actually opened; hand-off commands are checked as data, and dry-run prints them.
   The window has not been seen on Windows, and the layout is fixed-size (880 x 560).
+- Bundle installs: the archive's unpacking and install script are tested against a temporary root,
+  and the end-to-end flow (download, verify, install) runs against a local server. The real
+  administrator prompt, the Windows script and the AudioUnit rescan on a real Mac are not tested.
+  Uninstall and rollback are not built.
 - Not yet verified: the Windows reader on a real Windows machine, the 10.6 build of these crates
   (`ureq` uses rustls, which the legacy toolchain may not compile), and `opengrid-manifest.json`
   (no release has one yet; it arrives with Phase 4).
