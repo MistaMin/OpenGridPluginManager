@@ -221,7 +221,10 @@ impl Plugin {
                     name: a.name.clone(),
                     modern,
                     min_os: a.min_os.clone(),
-                    runnable: a.min_os.as_ref().map_or(true, |v| v.triple() <= m.os),
+                    runnable: match &a.min_os {
+                        None => true,
+                        Some(v) => v.triple() <= m.os,
+                    },
                 }
             })
             .collect()
