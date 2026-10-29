@@ -7,9 +7,8 @@ use crate::model::{ButtonAction, CatalogEntry, Download, InstallState, Latest, M
 use crate::tasks::{self, Msg, Target, Work};
 use goodlookindri::color::Color;
 use goodlookindri::scene::{Point, Rect, Scene};
-use goodlookindri::switches::PushStyle;
 use goodlookindri_shell::text;
-use goodlookindri_shell::ui::{Action, Kind, Ui, Widget};
+use goodlookindri_shell::ui::{Kind, Ui, Widget};
 use goodlookindri_shell::{App, Config, Event};
 use ogpm_manifest::{Status, Version};
 use ogpm_scan::Roots;
@@ -95,6 +94,9 @@ enum Row {
 
 pub struct GuiApp {
     ui: Ui,
+    buttons: Vec<Button>,
+    /// The button under the pointer, for its highlight.
+    hover: Option<u32>,
     plugins: Vec<Plugin>,
     manager: Manager,
     selected: usize,
@@ -135,20 +137,44 @@ pub fn config(smoke_ms: Option<u64>) -> Config {
     Config { title: "OpenGrid Plugin Manager".into(), width: WIDTH, height: HEIGHT, smoke_ms }
 }
 
+/// A button the window draws itself, so its label uses the window's 18 px text.
+#[derive(Clone, Debug)]
+struct Button {
+    id: u32,
+    rect: Rect,
+    label: String,
+    colour: Color,
+}
+
+fn build_buttons() -> Vec<Button> {
+    let b = |id, rect: Rect, label: &str, colour: Color| Button { id, rect, label: label.into(), colour };
+    vec![
+        b(id::CHECK, layout::CHECK, "Check now", CYAN),
+        b(id::ACTION, layout::ACTION, "Checking...", MAGENTA),
+        b(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", GREEN),
+        b(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", RED),
+        b(id::QUIT, layout::QUIT, "Quit", MUTED),
+        b(id::MANAGER, layout::MANAGER, "Checking...", CYAN),
+    ]
+}
+
 fn build_ui() -> Ui {
-    let button = |id, r: Rect, label: &str, colour: Color| {
-        Widget::new(id, r, Kind::Button { label: label.into(), colour, style: PushStyle::Neon })
-    };
     Ui::new(vec![
-        button(id::CHECK, layout::CHECK, "Check now", CYAN),
-        button(id::ACTION, layout::ACTION, "Checking...", MAGENTA),
-        button(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", GREEN),
-        button(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", RED),
-        button(id::QUIT, layout::QUIT, "Quit", MUTED),
-        button(id::MANAGER, layout::MANAGER, "Checking...", CYAN),
         Widget::new(id::LAMP, layout::LAMP, Kind::Lamp { colour: GREY, lit: false }),
         Widget::new(id::BAR, layout::BAR, Kind::Bar { value: 0.0, colour: MAGENTA }),
     ])
+}
+
+fn paint_button(scene: &mut Scene, b: &Button, hover: bool) {
+    let r = b.rect;
+    scene.fill_round(r, 8.0, Color(0xe00a0d1f), Color(0xe0121a3a), true);
+    if hover {
+        scene.stroke_round(r.expanded(3.0), 10.0, Color(0x66ffffff).with_alpha(0.35), 4.0);
+    }
+    scene.stroke_round(r, 8.0, b.colour, if hover { 2.5 } else { 1.5 });
+    let (cx, cy) = layout::centre(r);
+    let label = text::ellipsize(&b.label, TEXT, r.w - 16.0);
+    scene.text(Point::new(cx, cy), label, b.colour, TEXT, true);
 }
 
 impl GuiApp {
@@ -187,6 +213,8 @@ impl GuiApp {
     fn blank(plugins: Vec<Plugin>, manager: Manager, work: Option<Work>, rx: Receiver<Msg>, dry_run: bool, status: String) -> GuiApp {
         GuiApp {
             ui: build_ui(),
+            buttons: build_buttons(),
+            hover: None,
             plugins,
             manager,
             selected: 0,
@@ -239,10 +267,18 @@ impl GuiApp {
 
     /// The label of a button widget.
     pub fn button_label(&self, widget: u32) -> Option<String> {
-        self.ui.widgets().iter().find(|w| w.id == widget).and_then(|w| match &w.kind {
-            Kind::Button { label, .. } => Some(label.clone()),
-            _ => None,
-        })
+        self.buttons.iter().find(|b| b.id == widget).map(|b| b.label.clone())
+    }
+
+    fn set_label(&mut self, widget: u32, label: String) {
+        if let Some(b) = self.buttons.iter_mut().find(|b| b.id == widget) {
+            b.label = label;
+        }
+    }
+
+    fn button_at(&self, x: f32, y: f32) -> Option<u32> {
+        let p = Point::new(x, y);
+        self.buttons.iter().find(|b| b.rect.contains(p)).map(|b| b.id)
     }
 
     /// Applies one background result. The tick does this for every message that has arrived.
@@ -309,11 +345,11 @@ impl GuiApp {
             Some(p) => p.action(m).label,
             None => String::new(),
         };
-        set_button(&mut self.ui, id::ACTION, action);
-        set_button(&mut self.ui, id::MANAGER, self.manager.action(m).label);
+        self.set_label(id::ACTION, action);
+        self.set_label(id::MANAGER, self.manager.action(m).label);
 
         let checking = self.plugins.iter().any(|p| matches!(p.latest, Latest::Checking));
-        set_button(&mut self.ui, id::CHECK, if checking { "Checking...".into() } else { "Check now".into() });
+        self.set_label(id::CHECK, if checking { "Checking...".into() } else { "Check now".into() });
 
         let pending = self.update_candidates().len();
         let update_label = if !self.bulk.is_empty() || self.bulk_current.is_some() {
@@ -323,7 +359,7 @@ impl GuiApp {
         } else {
             format!("Update all ({pending})")
         };
-        set_button(&mut self.ui, id::UPDATE_ALL, update_label);
+        self.set_label(id::UPDATE_ALL, update_label);
 
         let installed = self.plugins.iter().filter(|p| !p.bundle_paths().is_empty()).count();
         let remove_label = if self.removing {
@@ -333,7 +369,7 @@ impl GuiApp {
         } else {
             "Remove all".into()
         };
-        set_button(&mut self.ui, id::REMOVE_ALL, remove_label);
+        self.set_label(id::REMOVE_ALL, remove_label);
     }
 
     /// Plugins with an update or install that Update all can do now.
@@ -710,12 +746,6 @@ impl GuiApp {
     }
 }
 
-fn set_button(ui: &mut Ui, id: u32, label: String) {
-    if let Some(Kind::Button { label: l, .. }) = ui.kind_mut(id) {
-        *l = label;
-    }
-}
-
 /// The background: a dark gradient, a magenta and cyan grid, a glowing horizon and neon panels.
 fn paint_background(scene: &mut Scene, width: f32, height: f32) {
     scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff05030d), Color(0xff0a1030), true);
@@ -768,13 +798,22 @@ impl App for GuiApp {
                 return true;
             }
         }
-        let response = self.ui.event(e);
-        if let Some(Action::Pressed(button)) = response.action {
-            if button != id::REMOVE_ALL {
-                self.remove_armed = false;
-            }
-            self.press(button);
+        if let Event::MouseMove { x, y } = e {
+            let hover = self.button_at(x, y);
+            let changed = hover != self.hover;
+            self.hover = hover;
+            return changed;
         }
+        if let Event::MouseDown { x, y } = e {
+            if let Some(button) = self.button_at(x, y) {
+                if button != id::REMOVE_ALL {
+                    self.remove_armed = false;
+                }
+                self.press(button);
+                return true;
+            }
+        }
+        let response = self.ui.event(e);
         response.redraw
     }
 
@@ -785,6 +824,9 @@ impl App for GuiApp {
         self.paint_tree(scene);
         self.paint_detail(scene);
         self.ui.paint(scene);
+        for b in &self.buttons {
+            paint_button(scene, b, self.hover == Some(b.id));
+        }
         let status = text::ellipsize(&self.status, TEXT, width - 48.0);
         scene.text(Point::new(24.0, layout::STATUS_Y), status, INK, TEXT, false);
     }
