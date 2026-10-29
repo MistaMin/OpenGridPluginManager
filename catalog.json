@@ -1,8 +1,39 @@
 {
   "plugins": [
-    { "repo": "MistaMin/HybridEQ", "name": "HybridEQ", "bundle": "HybridEQ" },
-    { "repo": "MistaMin/OpenPreamp", "name": "OpenPreamp", "bundle": "OpenPreamp" },
-    { "repo": "MistaMin/BlueChannel", "name": "Blue Channel", "bundle": "Blue Channel" },
-    { "repo": "MistaMin/TubeChannel", "name": "Tube Channel", "bundle": "Tube Channel" }
+    {
+      "repo": "MistaMin/HybridEQ",
+      "name": "HybridEQ",
+      "bundle": "HybridEQ"
+    },
+    {
+      "repo": "MistaMin/OpenPreamp",
+      "name": "OpenPreamp",
+      "bundle": "OpenPreamp"
+    },
+    {
+      "repo": "MistaMin/BlueChannel",
+      "name": "Blue Channel",
+      "bundle": "Blue Channel"
+    },
+    {
+      "repo": "MistaMin/TubeChannel",
+      "name": "Tube Channel",
+      "bundle": "Tube Channel"
+    },
+    {
+      "repo": "MistaMin/WaterChannel",
+      "name": "Water Channel",
+      "bundle": "WaterChannelReference"
+    },
+    {
+      "repo": "MistaMin/HarmonicCompressor",
+      "name": "Harmonic Compressor",
+      "bundle": "HarmonicCompressor"
+    },
+    {
+      "repo": "MistaMin/ArcVu",
+      "name": "ArcVu",
+      "bundle": "ArcVu"
+    }
   ]
 }
