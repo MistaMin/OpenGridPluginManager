@@ -23,6 +23,8 @@ pub fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
         fs::remove_dir_all(dest).map_err(|e| format!("cannot clear {}: {e}", dest.display()))?;
     }
     fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let mut links = Vec::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else {
@@ -36,6 +38,22 @@ pub fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
+        if entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) {
+            #[cfg(unix)]
+            {
+                use std::io::Read;
+                let mut target = String::new();
+                entry.read_to_string(&mut target).map_err(|e| e.to_string())?;
+                let target = PathBuf::from(target);
+                if target.is_absolute() {
+                    return Err("archive symlink has an absolute target".into());
+                }
+                links.push((out, target));
+                continue;
+            }
+            #[cfg(not(unix))]
+            return Err("symbolic links are not supported in Windows plug-in archives".into());
+        }
         let mut f = fs::File::create(&out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
         io::copy(&mut entry, &mut f).map_err(|e| e.to_string())?;
         drop(f);
@@ -44,6 +62,25 @@ pub fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
             // Keep the executable bit: plugin binaries must stay runnable.
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&out, fs::Permissions::from_mode(mode & 0o777)).map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(unix)]
+    {
+        // Create links after regular files, so extraction cannot write through a link.
+        // Signed AAX bundles use a relative link to their PACE signature.
+        let base = fs::canonicalize(dest).map_err(|e| e.to_string())?;
+        for (out, target) in &links {
+            let parent = fs::canonicalize(out.parent().unwrap()).map_err(|e| e.to_string())?;
+            if !parent.starts_with(&base) {
+                return Err("archive symlink parent leaves the staging folder".into());
+            }
+            std::os::unix::fs::symlink(target, out).map_err(|e| e.to_string())?;
+        }
+        for (out, _) in &links {
+            let target = fs::canonicalize(out).map_err(|e| e.to_string())?;
+            if !target.starts_with(&base) {
+                return Err("archive symlink target leaves the staging folder".into());
+            }
         }
     }
     Ok(())
@@ -126,7 +163,8 @@ pub fn mac_script(staging: &Path, copies: &[Copy], roots: &[String], root: &Path
 /// The Windows install script, run elevated. Removes each old module, then copies the staged
 /// folders into the install root.
 pub fn windows_script(staging: &Path, copies: &[Copy], roots: &[String], root: &Path) -> String {
-    let mut s = String::from("$ErrorActionPreference = 'Stop'\n");
+    // Windows PowerShell 5.1 otherwise reads non-ASCII cache paths as ANSI.
+    let mut s = String::from("\u{feff}$ErrorActionPreference = 'Stop'\n");
     for c in copies {
         s.push_str(&format!("Remove-Item -LiteralPath {} -Recurse -Force -ErrorAction SilentlyContinue\n", ps_quote(&c.dest.to_string_lossy())));
     }
@@ -153,9 +191,12 @@ pub fn mac_elevated_command(script: &Path) -> (String, Vec<String>) {
 
 /// PowerShell that starts `script` elevated (UAC prompt) and waits for it to finish.
 pub fn windows_elevated_command(script: &Path) -> (String, Vec<String>) {
+    // Start-Process joins ArgumentList into a command line. Preserve the inner
+    // double quotes so -File receives one path even when the cache contains spaces.
+    let script_arg = format!("\"{}\"", script.to_string_lossy());
     let body = format!(
         "$p = Start-Process -FilePath powershell -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',{}); exit $p.ExitCode",
-        ps_quote(&script.to_string_lossy())
+        ps_quote(&script_arg)
     );
     ("powershell".into(), vec!["-NoProfile".into(), "-Command".into(), body])
 }
@@ -182,6 +223,31 @@ pub fn run(platform: Platform, script: &Path, elevate: bool) -> Result<(), Strin
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[cfg(unix)]
+    #[test]
+    fn extraction_preserves_internal_signing_links_and_refuses_external_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("linked.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        zip.start_file("Contents/signature.dsig", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"signed data").unwrap();
+        zip.add_symlink("Contents/Resources/codesign.dsig", "../signature.dsig", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.finish().unwrap();
+        let staged = dir.path().join("staged");
+        extract(&archive, &staged).unwrap();
+        let link = staged.join("Contents/Resources/codesign.dsig");
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&link).unwrap(), b"signed data");
+
+        let external = dir.path().join("outside.txt");
+        fs::write(&external, b"untouched").unwrap();
+        let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        zip.add_symlink("escape", "../outside.txt", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.finish().unwrap();
+        assert!(extract(&archive, &staged).is_err());
+        assert_eq!(fs::read(&external).unwrap(), b"untouched");
+    }
 
     fn write_zip(path: &Path, files: &[(&str, &str)]) {
         let file = fs::File::create(path).unwrap();
@@ -232,6 +298,18 @@ mod tests {
     }
 
     #[test]
+    fn windows_script_preserves_unicode_paths_for_legacy_powershell() {
+        let script = windows_script(
+            Path::new("C:\\Users\\Renée\\OpenGrid Plugin Manager\\staged"),
+            &[],
+            &["Common Files".into()],
+            Path::new("C:\\Program Files"),
+        );
+        assert!(script.as_bytes().starts_with(&[0xef, 0xbb, 0xbf]));
+        assert!(script.contains("C:\\Users\\Renée\\OpenGrid Plugin Manager\\staged"));
+    }
+
+    #[test]
     fn mac_script_removes_then_merges_and_only_restarts_audio_on_the_real_root() {
         let staged = Path::new("/stage");
         let copies = vec![Copy { format: "vst3".into(), source: staged.join("Library/VST3/X.vst3"), dest: PathBuf::from("/r/Library/VST3/X.vst3") }];
@@ -251,7 +329,7 @@ mod tests {
         assert!(args[1].starts_with("do shell script \"/bin/sh '/tmp/it'\\\\''s \\\"here\\\"/install.sh'\" with administrator privileges"), "{}", args[1]);
         let (prog, args) = windows_elevated_command(Path::new("C:\\temp\\it's\\install.ps1"));
         assert_eq!(prog, "powershell");
-        assert!(args[2].contains("'C:\\temp\\it''s\\install.ps1'"));
+        assert!(args[2].contains("'\"C:\\temp\\it''s\\install.ps1\"'"));
     }
 
     /// The real script, run against a temporary root: an old copy is replaced, a file that is not in

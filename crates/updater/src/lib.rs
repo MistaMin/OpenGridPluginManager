@@ -28,3 +28,21 @@ pub fn default_cache_dir() -> PathBuf {
     }
     home.join(".cache").join("ogpm")
 }
+
+/// `getentropy` for the macOS build. getrandom 0.2 (used by TLS) imports it, and it only exists
+/// from macOS 10.12. Defining it here makes the linker use this copy, so the binary has no
+/// dependency on the system's `getentropy`, and the 10.6 build loads. It reads /dev/urandom,
+/// which every macOS version has, and follows the getentropy contract (at most 256 bytes).
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub unsafe extern "C" fn getentropy(buf: *mut u8, len: usize) -> i32 {
+    use std::io::Read;
+    if len > 256 {
+        return -1;
+    }
+    let out = std::slice::from_raw_parts_mut(buf, len);
+    match std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(out)) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
+}

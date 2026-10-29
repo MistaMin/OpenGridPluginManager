@@ -45,6 +45,19 @@ could not be checked.
 The window depends on goodlookindri-shell and goodlookindri from `MistaMin/GoodLookinDri` (private),
 pinned to revision `d8311fa`. You need git access to that repository.
 
+## Universal build (macOS 10.6.8 to current)
+
+`scripts/build_universal.sh` builds both slices and combines them with `lipo` into `dist/`:
+
+- **x86_64, macOS 10.6.8 and later.** Built with the pinned Rust 1.74 nightly and std from source
+  (`targets/x86_64-apple-darwin.json`), using `targets/legacy-Cargo.lock` so the dependencies compile
+  on that toolchain. The build replaces the system `getentropy` (which only exists from 10.12) with a
+  copy that reads `/dev/urandom`, so the binary imports nothing newer than 10.6.
+- **arm64, macOS 11.0 and later** (Apple silicon, stable Rust).
+
+Requires `rustup toolchain install nightly-2023-09-01 -c rust-src` and the `aarch64-apple-darwin`
+target. Run the script from the repository root.
+
 ## Try it
 
 ```sh
