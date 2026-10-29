@@ -5,6 +5,7 @@ pub mod cache;
 pub mod client;
 pub mod download;
 pub mod error;
+pub mod index;
 pub mod json;
 
 use std::path::PathBuf;

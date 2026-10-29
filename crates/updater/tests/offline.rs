@@ -237,3 +237,27 @@ fn downloads_are_kept_only_when_the_digest_matches() {
     assert!(!bad_path.exists(), "a file that fails its digest is not kept");
     assert!(!dir.path().join("bad.pkg.part").exists(), "and its partial copy is removed");
 }
+
+#[test]
+fn a_static_index_lists_releases_and_each_manifest_names_its_archives() {
+    let manifest = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/HybridEQ-1.6.14-manifest.json")).unwrap();
+    let manifest_text = String::from_utf8(manifest).unwrap();
+    let index_text = |base: &str| format!(r#"{{"schema":1,"plugins":[{{"repo":"MistaMin/HybridEQ","manifests":["{base}/MistaMin/HybridEQ/1.6.14/opengrid-manifest.json"]}}]}}"#);
+    let holder = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let h2 = std::sync::Arc::clone(&holder);
+    let server = serve(vec![
+        ("/index.json", Box::new(move |_: &Seen| Reply::ok(index_text(h2.lock().unwrap().as_str()).into_bytes()))),
+        ("/MistaMin/HybridEQ/1.6.14/opengrid-manifest.json", Box::new(move |_: &Seen| Reply::ok(manifest_text.clone()))),
+    ]);
+    *holder.lock().unwrap() = server.base.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let client = Client::new("ogpm-test").with_api_base(&server.base).with_cache(Cache::new(dir.path()));
+    let list = ogpm_updater::index::releases(&client, &server.base, "MistaMin/HybridEQ").expect("index reads");
+    assert_eq!(list.len(), 1);
+    let (raw, manifest) = &list[0];
+    assert_eq!(raw.tag, "v1.6.14");
+    let archive = raw.assets.iter().find(|a| a.name.ends_with("macos-bundles.zip")).expect("archive listed");
+    assert_eq!(archive.url, format!("{}/MistaMin/HybridEQ/1.6.14/HybridEQ-1.6.14-macos-bundles.zip", server.base));
+    assert_eq!(archive.digest.as_deref().map(str::len), Some(64));
+    assert!(matches!(manifest, ogpm_manifest::Manifest::V2(_)));
+}

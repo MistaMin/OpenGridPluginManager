@@ -1,0 +1,71 @@
+{
+  "schema": 2,
+  "plugin": "HybridEQ",
+  "version": "1.6.14",
+  "released": "2026-10-29",
+  "highlights": [
+    "Immediate knob feedback without timer-dependent visual lag.",
+    "Cached interface artwork reduces repeated rendering work.",
+    "Lower UI message traffic and less idle or hidden analyser work.",
+    "Incremental spectrogram rendering with the existing FFT and display settings.",
+    "Updated user manual and plugin-manager bundle archives."
+  ],
+  "archives": [
+    {
+      "os": "macos",
+      "arch": [
+        "universal"
+      ],
+      "min_os": "11.0",
+      "name": "HybridEQ-1.6.14-macos-bundles.zip",
+      "size": 31466166,
+      "sha256": "24dfb238002103706bd84bc089b3f967c39b47e8c6004c23ef6a6351fab08f32",
+      "installs": [
+        {
+          "format": "vst3",
+          "path": "Library/Audio/Plug-Ins/VST3/HybridEQ.vst3"
+        },
+        {
+          "format": "au",
+          "path": "Library/Audio/Plug-Ins/Components/HybridEQ.component"
+        },
+        {
+          "format": "clap",
+          "path": "Library/Audio/Plug-Ins/CLAP/HybridEQ.clap"
+        },
+        {
+          "format": "lv2",
+          "path": "Library/Audio/Plug-Ins/LV2/HybridEQ.lv2"
+        },
+        {
+          "format": "aax",
+          "path": "Library/Application Support/Avid/Audio/Plug-Ins/HybridEQ.aaxplugin"
+        }
+      ]
+    },
+    {
+      "os": "windows",
+      "arch": [
+        "x64"
+      ],
+      "min_os": "10.0",
+      "name": "HybridEQ-1.6.14-windows-x64-bundles.zip",
+      "size": 11126354,
+      "sha256": "8c828187e5d651862cfd61d99cc7ee612cf6fe8fd040ac4686b11f929c2bdd8f",
+      "installs": [
+        {
+          "format": "vst3",
+          "path": "Common Files/VST3/HybridEQ.vst3"
+        },
+        {
+          "format": "clap",
+          "path": "Common Files/CLAP/HybridEQ.clap"
+        },
+        {
+          "format": "lv2",
+          "path": "Common Files/LV2/HybridEQ.lv2"
+        }
+      ]
+    }
+  ]
+}

@@ -57,6 +57,8 @@ pub struct GuiApp {
 pub struct Options {
     pub dry_run: bool,
     pub self_repo: String,
+    /// Base address of a static release index (OGPM_INDEX). None means GitHub.
+    pub index: Option<String>,
 }
 
 impl Options {
@@ -64,6 +66,7 @@ impl Options {
         Options {
             dry_run: dry_run || std::env::var("OGPM_DRY_RUN").is_ok_and(|v| v == "1"),
             self_repo: std::env::var("OGPM_SELF_REPO").unwrap_or_else(|_| DEFAULT_SELF_REPO.to_string()),
+            index: std::env::var("OGPM_INDEX").ok().filter(|s| !s.is_empty()),
         }
     }
 }
@@ -96,7 +99,8 @@ impl GuiApp {
         if let Ok(token) = std::env::var("GITHUB_TOKEN") {
             client = client.with_token(token);
         }
-        let (work, rx) = tasks::channel_work(Arc::new(client), Arc::new(Roots::system()), cache_dir.join("downloads"), Machine::current());
+        let (mut work, rx) = tasks::channel_work(Arc::new(client), Arc::new(Roots::system()), cache_dir.join("downloads"), Machine::current());
+        work.index = options.index.clone();
         let plugins: Vec<Plugin> = entries.iter().map(Plugin::new).collect();
         let manager = Manager::new(Version::parse(env!("CARGO_PKG_VERSION")).expect("crate version"), options.self_repo.clone());
         let mut app = GuiApp::with_work(plugins, manager, work, rx, options.dry_run);

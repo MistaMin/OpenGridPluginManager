@@ -61,6 +61,11 @@ impl Client {
         json::releases(&self.api_text(&url)?)
     }
 
+    /// The body of any URL as text, with the client's cache. Used for the static index.
+    pub fn text(&self, url: &str) -> Result<String, Error> {
+        self.download_text(url)
+    }
+
     /// The parsed `opengrid-manifest.json` attached to `release`, or None if it has none.
     pub fn manifest(&self, release: &RawRelease) -> Result<Option<Manifest>, Error> {
         let Some(asset) = release.assets.iter().find(|a| a.name == MANIFEST_ASSET) else {

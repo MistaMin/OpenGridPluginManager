@@ -32,7 +32,7 @@ pub enum Msg {
 pub fn channel_work(client: Arc<Client>, roots: Arc<Roots>, downloads: PathBuf, machine: Machine) -> (Work, std::sync::mpsc::Receiver<Msg>) {
     let (tx, rx) = std::sync::mpsc::channel();
     let install_root = install::system_root(machine.platform);
-    (Work { client, roots, downloads, machine, tx, install_root, elevate: true }, rx)
+    (Work { client, roots, downloads, machine, tx, install_root, elevate: true, index: None }, rx)
 }
 
 /// Installs the verified archive at `archive` into `work.install_root`. The archive's own folder
@@ -75,11 +75,16 @@ pub struct Work {
     pub install_root: PathBuf,
     /// Whether install scripts run with administrator rights (the system prompt). Off in tests.
     pub elevate: bool,
+    /// Base address of a static release index. When set, releases come from there, not GitHub.
+    pub index: Option<String>,
 }
 
 /// The latest release of `repo`, with its manifest and checksums, and the recent releases for the
 /// changes list. A history failure keeps the latest release and drops the list.
-fn fetch(client: &Client, repo: &str) -> Result<(PluginRelease, Vec<PluginRelease>), String> {
+fn fetch(client: &Client, repo: &str, index: Option<&str>) -> Result<(PluginRelease, Vec<PluginRelease>), String> {
+    if let Some(base) = index {
+        return fetch_index(client, base, repo);
+    }
     let mut raw = client.latest(repo).map_err(|e| e.to_string())?;
     let manifest = client.manifest(&raw).map_err(|e| e.to_string())?;
     client.fill_digests(&mut raw).map_err(|e| e.to_string())?;
@@ -92,6 +97,17 @@ fn fetch(client: &Client, repo: &str) -> Result<(PluginRelease, Vec<PluginReleas
 }
 
 /// Scans the installed copies of `name` and checks `repo` for its latest release.
+/// The same answer from a static index: the first manifest is the latest release.
+fn fetch_index(client: &Client, base: &str, repo: &str) -> Result<(PluginRelease, Vec<PluginRelease>), String> {
+    let list = ogpm_updater::index::releases(client, base, repo).map_err(|e| e.to_string())?;
+    let mut all = list.into_iter();
+    let (raw, manifest) = all.next().ok_or("the index lists no releases for this plugin")?;
+    let latest = resolve(repo, &raw, Some(&manifest)).map_err(|e| e.to_string())?;
+    let mut history = vec![latest.clone()];
+    history.extend(all.filter_map(|(r, m)| resolve(repo, &r, Some(&m)).ok()));
+    Ok((latest, history))
+}
+
 pub fn check_plugin(work: &Work, idx: usize, name: &str, repo: &str, bundle: &str) {
     let work = work.clone();
     let repo = repo.to_string();
@@ -99,7 +115,7 @@ pub fn check_plugin(work: &Work, idx: usize, name: &str, repo: &str, bundle: &st
     let bundle = bundle.to_string();
     thread::spawn(move || {
         let installed = installation(&work.roots, &name, &bundle);
-        let latest = fetch(&work.client, &repo);
+        let latest = fetch(&work.client, &repo, work.index.as_deref());
         let _ = work.tx.send(Msg::Checked { idx, installed, latest });
     });
 }
@@ -108,7 +124,7 @@ pub fn check_manager(work: &Work, repo: &str) {
     let work = work.clone();
     let repo = repo.to_string();
     thread::spawn(move || {
-        let result = fetch(&work.client, &repo).map(|(latest, _)| latest);
+        let result = fetch(&work.client, &repo, work.index.as_deref()).map(|(latest, _)| latest);
         let _ = work.tx.send(Msg::ManagerChecked(result));
     });
 }
