@@ -212,15 +212,16 @@ impl Plugin {
             .iter()
             .filter(|a| a.platform == m.platform && a.kind.is_installer())
             .map(|a| {
-                let modern = a.min_os.as_ref().is_none_or(|v| match m.platform {
-                    Platform::Windows => v.major_at_least(10),
-                    _ => v.triple() >= [10, 11, 0],
-                });
+                let modern = match (&a.min_os, m.platform) {
+                    (None, _) => true,
+                    (Some(v), Platform::Windows) => v.major_at_least(10),
+                    (Some(v), _) => v.triple() >= [10, 11, 0],
+                };
                 Build {
                     name: a.name.clone(),
                     modern,
                     min_os: a.min_os.clone(),
-                    runnable: a.min_os.as_ref().is_none_or(|v| v.triple() <= m.os),
+                    runnable: a.min_os.as_ref().map_or(true, |v| v.triple() <= m.os),
                 }
             })
             .collect()

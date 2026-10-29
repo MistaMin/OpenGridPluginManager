@@ -21,6 +21,8 @@ pub const WIDTH: u32 = 960;
 pub const HEIGHT: u32 = 750;
 const USER_AGENT: &str = concat!("OpenGridPluginManager/", env!("CARGO_PKG_VERSION"));
 const DEFAULT_SELF_REPO: &str = "MistaMin/OpenGridPluginManager";
+/// Where the plugin list, release notes and installers are published.
+const DEFAULT_INDEX: &str = "https://opengrid.studio/ogpm";
 
 /// The text size for everything in the window.
 const TEXT: f32 = 18.0;
@@ -119,16 +121,22 @@ pub struct GuiApp {
 pub struct Options {
     pub dry_run: bool,
     pub self_repo: String,
-    /// Base address of a static release index (OGPM_INDEX). None means GitHub.
+    /// Base address of the static release index. None means GitHub.
     pub index: Option<String>,
 }
 
 impl Options {
+    /// OGPM_INDEX sets the index base; "github" reads GitHub's releases instead.
     pub fn from_env(dry_run: bool) -> Options {
+        let index = match std::env::var("OGPM_INDEX") {
+            Ok(v) if v == "github" => None,
+            Ok(v) if !v.is_empty() => Some(v),
+            _ => Some(DEFAULT_INDEX.to_string()),
+        };
         Options {
             dry_run: dry_run || std::env::var("OGPM_DRY_RUN").is_ok_and(|v| v == "1"),
             self_repo: std::env::var("OGPM_SELF_REPO").unwrap_or_else(|_| DEFAULT_SELF_REPO.to_string()),
-            index: std::env::var("OGPM_INDEX").ok().filter(|s| !s.is_empty()),
+            index,
         }
     }
 }
