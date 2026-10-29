@@ -35,6 +35,8 @@ pub fn default_cache_dir() -> PathBuf {
 /// which every macOS version has, and follows the getentropy contract (at most 256 bytes).
 #[cfg(target_os = "macos")]
 #[no_mangle]
+/// # Safety
+/// `buf` must be valid for writes of `len` bytes, as the getentropy contract requires.
 pub unsafe extern "C" fn getentropy(buf: *mut u8, len: usize) -> i32 {
     use std::io::Read;
     if len > 256 {
