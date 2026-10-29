@@ -8,8 +8,8 @@ Written in Rust. The GUI is GoodLookinDri, painted over a small host framework (
 
 | Lane | Systems | CPU | Toolchain |
 | --- | --- | --- | --- |
-| macOS modern | 10.12 to 27 | universal arm64 + x86_64 | stable Rust |
-| macOS legacy | 10.6.8 to 10.11 | x86_64 (i386 optional, for 32-bit-only Macs) | pinned older Rust, custom target, `build-std` |
+| macOS modern | 10.11 to 27 | universal arm64 + x86_64 | stable Rust |
+| macOS legacy | 10.6.8 to 10.10 | x86_64 (i386 optional, for 32-bit-only Macs) | pinned older Rust, custom target, `build-std` |
 | Windows | 7 SP1 to 11 | x64, x86, arm64 | `*-win7-windows-msvc` targets (one binary covers 7 to 11) |
 
 Notes:

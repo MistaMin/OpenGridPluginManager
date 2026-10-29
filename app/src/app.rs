@@ -708,15 +708,17 @@ impl GuiApp {
                 let builds = p.builds(self.machine);
                 let build = builds.iter().find(|b| b.modern == modern);
                 let (label, colour) = match build {
+                    Some(b) if b.runnable && modern => ("Modern".to_string(), CYAN),
                     Some(b) if b.runnable => (
                         match &b.min_os {
-                            Some(v) => format!("{} from {v}", if modern { "Modern" } else { "Legacy" }),
-                            None => format!("{} (any system)", if modern { "Modern" } else { "Legacy" }),
+                            Some(v) => format!("Legacy from {v}"),
+                            None => "Legacy".to_string(),
                         },
-                        if modern { CYAN } else { ACID },
+                        ACID,
                     ),
+                    Some(_) if modern => ("Modern, needs a newer system".to_string(), GREY),
                     Some(b) => (
-                        format!("{} needs {}", if modern { "Modern" } else { "Legacy" }, b.min_os.as_ref().map(|v| v.to_string()).unwrap_or_default()),
+                        format!("Legacy needs {}", b.min_os.as_ref().map(|v| v.to_string()).unwrap_or_default()),
                         GREY,
                     ),
                     None => (format!("{} not published", if modern { "Modern" } else { "Legacy" }), GREY),

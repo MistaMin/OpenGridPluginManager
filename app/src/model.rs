@@ -203,17 +203,19 @@ impl Plugin {
     }
 
     /// Every build this release offers for `m`'s platform, with whether this system can run it.
-    /// A build is modern when it needs the current systems (macOS 11 or later, Windows 10 or later)
-    /// and legacy when it runs on older ones.
+    /// A build is modern when it targets JUCE 8 or 9 (macOS 10.11 or later, Windows 10 or later)
+    /// and legacy when it is older software for earlier systems.
     pub fn builds(&self, m: Machine) -> Vec<Build> {
         let Some(release) = self.release() else { return Vec::new() };
-        let modern_from = if m.platform == Platform::Windows { 10 } else { 11 };
         release
             .assets
             .iter()
             .filter(|a| a.platform == m.platform && a.kind.is_installer())
             .map(|a| {
-                let modern = a.min_os.as_ref().is_none_or(|v| v.major_at_least(modern_from));
+                let modern = a.min_os.as_ref().is_none_or(|v| match m.platform {
+                    Platform::Windows => v.major_at_least(10),
+                    _ => v.triple() >= [10, 11, 0],
+                });
                 Build {
                     name: a.name.clone(),
                     modern,
