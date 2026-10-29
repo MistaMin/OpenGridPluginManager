@@ -352,6 +352,10 @@ impl GuiApp {
         };
         self.set_label(id::ACTION, action);
         self.set_label(id::MANAGER, self.manager.action(m).label);
+        let failed = matches!(self.manager.latest, Latest::Failed(_));
+        if let Some(b) = self.buttons.iter_mut().find(|b| b.id == id::MANAGER) {
+            b.colour = if failed { Color(0xff5a5a5a) } else { Color(0xff2f6fc4) };
+        }
 
         let checking = self.plugins.iter().any(|p| matches!(p.latest, Latest::Checking));
         self.set_label(id::CHECK, if checking { "Checking...".into() } else { "Check now".into() });
