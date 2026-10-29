@@ -84,7 +84,6 @@ const CYAN: Color = Color(0xff4f9dff);
 const ACID: Color = Color(0xffe8e8e8);
 const GREEN: Color = Color(0xff5bc46a);
 const AMBER: Color = Color(0xffe0a030);
-const RED: Color = Color(0xffe0584f);
 const GREY: Color = Color(0xff6b6b6b);
 
 /// One line of the tree: a plugin, or one of its two builds.
@@ -157,12 +156,12 @@ struct Button {
 fn build_buttons() -> Vec<Button> {
     let b = |id, rect: Rect, label: &str, colour: Color| Button { id, rect, label: label.into(), colour };
     vec![
-        b(id::CHECK, layout::CHECK, "Check now", CYAN),
-        b(id::ACTION, layout::ACTION, "Checking...", ACID),
-        b(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", GREEN),
-        b(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", RED),
-        b(id::QUIT, layout::QUIT, "Quit", MUTED),
-        b(id::MANAGER, layout::MANAGER, "Checking...", CYAN),
+        b(id::CHECK, layout::CHECK, "Check now", Color(0xff2f6fc4)),
+        b(id::ACTION, layout::ACTION, "Checking...", Color(0xff2f6fc4)),
+        b(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", Color(0xff2f8a4e)),
+        b(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", Color(0xffb8413a)),
+        b(id::QUIT, layout::QUIT, "Quit", Color(0xff5a5a5a)),
+        b(id::MANAGER, layout::MANAGER, "Checking...", Color(0xff2f6fc4)),
     ]
 }
 
@@ -175,12 +174,12 @@ fn build_ui() -> Ui {
 
 fn paint_button(scene: &mut Scene, b: &Button, hover: bool) {
     let r = b.rect;
-    let fill = if hover { Color(0xff484848) } else { Color(0xff3a3a3a) };
-    scene.fill_round(r, 4.0, fill, fill, true);
-    scene.stroke_round(r, 4.0, Color(0xff5c5c5c), 1.0);
+    scene.fill_round(r, 4.0, b.colour, b.colour, true);
+    let edge = if hover { Color(0xffffffff) } else { b.colour };
+    scene.stroke_round(r, 4.0, edge, 1.0);
     let (cx, cy) = layout::centre(r);
     let label = text::ellipsize(&b.label, TEXT, r.w - 16.0);
-    scene.text(Point::new(cx, cy), label, b.colour, TEXT, true);
+    scene.text(Point::new(cx, cy), label, Color(0xffffffff), TEXT, true);
 }
 
 impl GuiApp {
