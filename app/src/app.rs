@@ -76,10 +76,10 @@ pub mod layout {
     }
 }
 
-const INK: Color = Color(0xfff4f7ff);
-const MUTED: Color = Color(0xff9fb3c8);
+const INK: Color = Color(0xffd8fbff);
+const MUTED: Color = Color(0xff5f8f98);
 const CYAN: Color = Color(0xff39f2ff);
-const MAGENTA: Color = Color(0xffff4fd8);
+const ACID: Color = Color(0xffd7ff3a);
 const GREEN: Color = Color(0xff5be85a);
 const AMBER: Color = Color(0xffffb020);
 const RED: Color = Color(0xffff3b4a);
@@ -150,7 +150,7 @@ fn build_buttons() -> Vec<Button> {
     let b = |id, rect: Rect, label: &str, colour: Color| Button { id, rect, label: label.into(), colour };
     vec![
         b(id::CHECK, layout::CHECK, "Check now", CYAN),
-        b(id::ACTION, layout::ACTION, "Checking...", MAGENTA),
+        b(id::ACTION, layout::ACTION, "Checking...", ACID),
         b(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", GREEN),
         b(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", RED),
         b(id::QUIT, layout::QUIT, "Quit", MUTED),
@@ -161,7 +161,7 @@ fn build_buttons() -> Vec<Button> {
 fn build_ui() -> Ui {
     Ui::new(vec![
         Widget::new(id::LAMP, layout::LAMP, Kind::Lamp { colour: GREY, lit: false }),
-        Widget::new(id::BAR, layout::BAR, Kind::Bar { value: 0.0, colour: MAGENTA }),
+        Widget::new(id::BAR, layout::BAR, Kind::Bar { value: 0.0, colour: CYAN }),
     ])
 }
 
@@ -695,7 +695,7 @@ impl GuiApp {
             let selected = i == self.selected;
             let row_h = layout::PLUGIN_ROW;
             if selected {
-                scene.fill_round(Rect::new(layout::LIST.x + 6.0, top - 2.0, layout::LIST.w - 12.0, row_h), 4.0, Color(0x6639f2ff), Color(0x33ff4fd8), true);
+                scene.fill_round(Rect::new(layout::LIST.x + 6.0, top - 2.0, layout::LIST.w - 12.0, row_h), 4.0, Color(0x3339f2ff), Color(0x1139f2ff), true);
             }
             let name = match p.release() {
                 Some(r) => format!("{}  {}", p.name, r.version),
@@ -713,7 +713,7 @@ impl GuiApp {
                             Some(v) => format!("{} from {v}", if modern { "Modern" } else { "Legacy" }),
                             None => format!("{} (any system)", if modern { "Modern" } else { "Legacy" }),
                         },
-                        if modern { CYAN } else { MAGENTA },
+                        if modern { CYAN } else { ACID },
                     ),
                     Some(b) => (
                         format!("{} needs {}", if modern { "Modern" } else { "Legacy" }, b.min_os.as_ref().map(|v| v.to_string()).unwrap_or_default()),
@@ -746,23 +746,31 @@ impl GuiApp {
     }
 }
 
-/// The background: a dark gradient, a magenta and cyan grid, a glowing horizon and neon panels.
+/// The background: an unlit CRT screen. Dark teal glass, a faint phosphor grid,
+/// scanlines, a bezel around the edge and a header strip. The panels sit on the glass.
 fn paint_background(scene: &mut Scene, width: f32, height: f32) {
-    scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff05030d), Color(0xff0a1030), true);
+    scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff010a0c), Color(0xff06201f), true);
     let step = 48.0;
     let mut x = 0.0;
     while x <= width {
-        scene.line(Point::new(x, 0.0), Point::new(x, height), Color(0x2a39f2ff), 1.0);
+        scene.line(Point::new(x, 0.0), Point::new(x, height), Color(0x1639f2ff), 1.0);
         x += step;
     }
     let mut y = 0.0;
     while y <= height {
-        scene.line(Point::new(0.0, y), Point::new(width, y), Color(0x22ff4fd8), 1.0);
+        scene.line(Point::new(0.0, y), Point::new(width, y), Color(0x1639f2ff), 1.0);
         y += step;
     }
-    scene.fill_rect(Rect::new(0.0, height * 0.72, width, height * 0.28), Color(0x00ff4fd8), Color(0x33ff4fd8), true);
-    for (r, edge) in [(layout::LIST, CYAN), (layout::DETAIL, MAGENTA)] {
-        scene.fill_round(r, 6.0, Color(0xd00a0d1f), Color(0xd00d1430), true);
+    scene.fill_rect(Rect::new(0.0, 0.0, width, 64.0), Color(0x2233f2ff), Color(0x0033f2ff), true);
+    scene.line(Point::new(0.0, 64.0), Point::new(width, 64.0), Color(0x9939f2ff), 1.0);
+    let mut y = 0.0;
+    while y <= height {
+        scene.line(Point::new(0.0, y), Point::new(width, y), Color(0x33000000), 1.0);
+        y += 3.0;
+    }
+    scene.stroke_round(Rect::new(4.0, 4.0, width - 8.0, height - 8.0), 14.0, Color(0x6639f2ff), 3.0);
+    for (r, edge) in [(layout::LIST, CYAN), (layout::DETAIL, ACID)] {
+        scene.fill_round(r, 6.0, Color(0xe0020f12), Color(0xe0031a1c), true);
         scene.stroke_round(r, 6.0, edge, 1.5);
     }
 }
@@ -819,8 +827,8 @@ impl App for GuiApp {
 
     fn paint(&mut self, scene: &mut Scene, width: f32, height: f32) {
         paint_background(scene, width, height);
-        scene.text(Point::new(28.0, 44.0), "OPENGRID PLUGIN MANAGER", CYAN, 26.0, false);
-        scene.text(Point::new(28.0, 74.0), text::ellipsize(&self.manager.status_line(), TEXT, width - 56.0), MUTED, TEXT, false);
+        scene.text(Point::new(28.0, 40.0), "OPENGRID // PLUGIN MANAGER", CYAN, 26.0, false);
+        scene.text(Point::new(28.0, 84.0), text::ellipsize(&self.manager.status_line(), TEXT, width - 56.0), MUTED, TEXT, false);
         self.paint_tree(scene);
         self.paint_detail(scene);
         self.ui.paint(scene);
