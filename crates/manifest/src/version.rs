@@ -72,6 +72,17 @@ impl Version {
         Version { parts, pre: None }
     }
 
+    /// The first three numeric parts, missing ones as zero. Used to compare with a system version.
+    pub fn triple(&self) -> [u64; 3] {
+        let p = |i: usize| self.parts.get(i).copied().unwrap_or(0);
+        [p(0), p(1), p(2)]
+    }
+
+    /// True when the first number is at least `major`.
+    pub fn major_at_least(&self, major: u64) -> bool {
+        self.parts.first().copied().unwrap_or(0) >= major
+    }
+
     pub fn is_prerelease(&self) -> bool {
         self.pre.is_some()
     }

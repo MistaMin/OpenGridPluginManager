@@ -62,8 +62,8 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    const MAC: Machine = Machine { platform: Platform::MacOs, cpu: ogpm_manifest::Arch::Arm64 };
-    const WIN: Machine = Machine { platform: Platform::Windows, cpu: ogpm_manifest::Arch::X64 };
+    const MAC: Machine = Machine { platform: Platform::MacOs, cpu: ogpm_manifest::Arch::Arm64, os: [15, 7, 5] };
+    const WIN: Machine = Machine { platform: Platform::Windows, cpu: ogpm_manifest::Arch::X64, os: [10, 0, 0] };
 
     #[test]
     fn mac_installers_open_with_open() {

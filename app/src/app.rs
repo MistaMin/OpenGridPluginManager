@@ -1,26 +1,31 @@
-//! The window: a plugin list, a detail panel, the action buttons and a status line, on
-//! goodlookindri-shell. The window owns the plugin state and turns button presses into work,
-//! hand-offs and state changes. Background results arrive on the tick and are applied here.
+//! The window: a plugin tree with modern and legacy builds, a detail panel, the action buttons
+//! and a status line, on goodlookindri-shell. Buttons and the lamp come from the shell's widgets;
+//! the tree, the detail text, the background and the status line are drawn here at 18 px.
 
 use crate::handoff::{self, Command};
 use crate::model::{ButtonAction, CatalogEntry, Download, InstallState, Latest, Machine, Manager, Plugin};
 use crate::tasks::{self, Msg, Target, Work};
 use goodlookindri::color::Color;
-use goodlookindri::hardware::draw_panel;
 use goodlookindri::scene::{Point, Rect, Scene};
 use goodlookindri::switches::PushStyle;
+use goodlookindri_shell::text;
 use goodlookindri_shell::ui::{Action, Kind, Ui, Widget};
 use goodlookindri_shell::{App, Config, Event};
 use ogpm_manifest::{Status, Version};
 use ogpm_scan::Roots;
 use ogpm_updater::{Cache, Client};
+use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-pub const WIDTH: u32 = 880;
-pub const HEIGHT: u32 = 560;
+pub const WIDTH: u32 = 960;
+pub const HEIGHT: u32 = 750;
 const USER_AGENT: &str = concat!("OpenGridPluginManager/", env!("CARGO_PKG_VERSION"));
 const DEFAULT_SELF_REPO: &str = "MistaMin/OpenGridPluginManager";
+
+/// The text size for everything in the window.
+const TEXT: f32 = 18.0;
+const PAD: f32 = 12.0;
 
 pub mod id {
     pub const CHECK: u32 = 1;
@@ -29,17 +34,64 @@ pub mod id {
     pub const QUIT: u32 = 4;
     pub const LAMP: u32 = 5;
     pub const BAR: u32 = 6;
-    pub const LIST: u32 = 7;
-    pub const DETAIL: u32 = 8;
-    pub const STATUS: u32 = 9;
-    pub const MANAGER_LINE: u32 = 10;
+    pub const UPDATE_ALL: u32 = 7;
+    pub const REMOVE_ALL: u32 = 8;
+    /// Text accessors: the detail panel, the status line and the manager line.
+    pub const DETAIL: u32 = 20;
+    pub const STATUS: u32 = 21;
+    pub const MANAGER_LINE: u32 = 22;
+    /// Kept for the list's id in older tests; the tree is drawn by the window.
+    pub const LIST: u32 = 23;
 }
 
-const INK: Color = Color(0xffe8e2d0);
-const MUTED: Color = Color(0xffa8a99f);
+/// Where everything sits, in window points. Tests click these positions.
+pub mod layout {
+    use goodlookindri::scene::Rect;
+    pub const LIST: Rect = Rect { x: 24.0, y: 100.0, w: 380.0, h: 460.0 };
+    pub const DETAIL: Rect = Rect { x: 420.0, y: 100.0, w: 516.0, h: 460.0 };
+    pub const BAR: Rect = Rect { x: 420.0, y: 572.0, w: 516.0, h: 10.0 };
+    pub const LAMP: Rect = Rect { x: 912.0, y: 112.0, w: 14.0, h: 14.0 };
+    pub const ROW1_Y: f32 = 592.0;
+    pub const ROW2_Y: f32 = 648.0;
+    pub const BUTTON_H: f32 = 44.0;
+    pub const CHECK: Rect = Rect { x: 24.0, y: ROW1_Y, w: 128.0, h: BUTTON_H };
+    pub const ACTION: Rect = Rect { x: 164.0, y: ROW1_Y, w: 236.0, h: BUTTON_H };
+    pub const UPDATE_ALL: Rect = Rect { x: 412.0, y: ROW1_Y, w: 196.0, h: BUTTON_H };
+    pub const REMOVE_ALL: Rect = Rect { x: 620.0, y: ROW1_Y, w: 176.0, h: BUTTON_H };
+    pub const QUIT: Rect = Rect { x: 808.0, y: ROW1_Y, w: 128.0, h: BUTTON_H };
+    pub const MANAGER: Rect = Rect { x: 24.0, y: ROW2_Y, w: 380.0, h: BUTTON_H };
+    pub const STATUS_Y: f32 = 712.0;
+    /// Each plugin takes one plugin row and two build rows (modern, legacy).
+    pub const PLUGIN_ROW: f32 = 30.0;
+    pub const BUILD_ROW: f32 = 24.0;
+    pub const PLUGIN_SPAN: f32 = PLUGIN_ROW + 2.0 * BUILD_ROW;
+    pub const TREE_TOP: f32 = LIST.y + 12.0;
+
+    /// Centre of the plugin row `index` when the list is not scrolled.
+    pub fn plugin_row_centre(index: usize) -> (f32, f32) {
+        (LIST.x + 60.0, TREE_TOP + PLUGIN_SPAN * index as f32 + PLUGIN_ROW / 2.0)
+    }
+
+    pub fn centre(r: Rect) -> (f32, f32) {
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+}
+
+const INK: Color = Color(0xfff4f7ff);
+const MUTED: Color = Color(0xff9fb3c8);
+const CYAN: Color = Color(0xff39f2ff);
+const MAGENTA: Color = Color(0xffff4fd8);
 const GREEN: Color = Color(0xff5be85a);
-const AMBER: Color = Color(0xffff9a1f);
-const GREY: Color = Color(0xff7b818a);
+const AMBER: Color = Color(0xffffb020);
+const RED: Color = Color(0xffff3b4a);
+const GREY: Color = Color(0xff5c6676);
+
+/// One line of the tree: a plugin, or one of its two builds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Plugin(usize),
+    Build { plugin: usize, modern: bool },
+}
 
 pub struct GuiApp {
     ui: Ui,
@@ -51,6 +103,14 @@ pub struct GuiApp {
     rx: Receiver<Msg>,
     work: Option<Work>,
     dry_run: bool,
+    /// Pixels the tree is scrolled down by.
+    scroll: f32,
+    /// Plugins waiting for Update all, and the one being worked on.
+    bulk: VecDeque<usize>,
+    bulk_current: Option<usize>,
+    /// Remove all asks twice: the first press arms it, the second runs it.
+    remove_armed: bool,
+    removing: bool,
 }
 
 /// Options that come from the command line and the environment.
@@ -76,18 +136,18 @@ pub fn config(smoke_ms: Option<u64>) -> Config {
 }
 
 fn build_ui() -> Ui {
-    let button = |id, rect: Rect, label: &str, style| Widget::new(id, rect, Kind::Button { label: label.into(), colour: Color(0xffd98a3d), style });
+    let button = |id, r: Rect, label: &str, colour: Color| {
+        Widget::new(id, r, Kind::Button { label: label.into(), colour, style: PushStyle::Neon })
+    };
     Ui::new(vec![
-        Widget::new(id::MANAGER_LINE, Rect::new(24.0, 34.0, 832.0, 30.0), Kind::Text { body: String::new(), colour: MUTED }),
-        Widget::new(id::LIST, Rect::new(24.0, 76.0, 300.0, 370.0), Kind::List { rows: vec![], selected: 0, top: 0 }),
-        Widget::new(id::DETAIL, Rect::new(340.0, 76.0, 516.0, 350.0), Kind::Text { body: String::new(), colour: INK }),
-        Widget::new(id::LAMP, Rect::new(838.0, 86.0, 14.0, 14.0), Kind::Lamp { colour: GREY, lit: false }),
-        Widget::new(id::BAR, Rect::new(340.0, 436.0, 516.0, 10.0), Kind::Bar { value: 0.0, colour: GREEN }),
-        button(id::CHECK, Rect::new(24.0, 462.0, 120.0, 34.0), "Check now", PushStyle::Square),
-        button(id::ACTION, Rect::new(340.0, 462.0, 250.0, 34.0), "Checking...", PushStyle::Square),
-        button(id::MANAGER, Rect::new(600.0, 462.0, 190.0, 34.0), "Checking...", PushStyle::Flat),
-        button(id::QUIT, Rect::new(800.0, 462.0, 56.0, 34.0), "Quit", PushStyle::Flat),
-        Widget::new(id::STATUS, Rect::new(24.0, 506.0, 832.0, 40.0), Kind::Text { body: String::new(), colour: INK }),
+        button(id::CHECK, layout::CHECK, "Check now", CYAN),
+        button(id::ACTION, layout::ACTION, "Checking...", MAGENTA),
+        button(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", GREEN),
+        button(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", RED),
+        button(id::QUIT, layout::QUIT, "Quit", MUTED),
+        button(id::MANAGER, layout::MANAGER, "Checking...", CYAN),
+        Widget::new(id::LAMP, layout::LAMP, Kind::Lamp { colour: GREY, lit: false }),
+        Widget::new(id::BAR, layout::BAR, Kind::Bar { value: 0.0, colour: MAGENTA }),
     ])
 }
 
@@ -111,17 +171,7 @@ impl GuiApp {
     /// The app with background work attached. `live` uses it, and so do the flow tests, which point
     /// the client at a local server.
     pub fn with_work(plugins: Vec<Plugin>, manager: Manager, work: Work, rx: Receiver<Msg>, dry_run: bool) -> GuiApp {
-        let mut app = GuiApp {
-            ui: build_ui(),
-            plugins,
-            manager,
-            selected: 0,
-            status: String::new(),
-            machine: work.machine,
-            rx,
-            work: Some(work),
-            dry_run,
-        };
+        let mut app = GuiApp::blank(plugins, manager, Some(work), rx, dry_run, String::new());
         app.refresh();
         app
     }
@@ -129,19 +179,28 @@ impl GuiApp {
     /// Offline app with fixed data. Downloads and checks are off.
     pub fn demo(plugins: Vec<Plugin>, manager: Manager, dry_run: bool) -> GuiApp {
         let (_tx, rx) = channel();
-        let mut app = GuiApp {
+        let mut app = GuiApp::blank(plugins, manager, None, rx, dry_run, "Demo data: nothing is checked, downloaded or installed in this mode.".into());
+        app.refresh();
+        app
+    }
+
+    fn blank(plugins: Vec<Plugin>, manager: Manager, work: Option<Work>, rx: Receiver<Msg>, dry_run: bool, status: String) -> GuiApp {
+        GuiApp {
             ui: build_ui(),
             plugins,
             manager,
             selected: 0,
-            status: "Demo data: nothing is checked or downloaded in this mode.".into(),
+            status,
             machine: Machine::current(),
             rx,
-            work: None,
+            work,
             dry_run,
-        };
-        app.refresh();
-        app
+            scroll: 0.0,
+            bulk: VecDeque::new(),
+            bulk_current: None,
+            remove_armed: false,
+            removing: false,
+        }
     }
 
     /// Checks every plugin and the manager's own repository again.
@@ -156,6 +215,138 @@ impl GuiApp {
         self.refresh();
     }
 
+    pub fn plugins(&self) -> &[Plugin] {
+        &self.plugins
+    }
+
+    pub fn manager(&self) -> &Manager {
+        &self.manager
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    /// The text behind a text id: the detail panel, the status line or the manager line.
+    pub fn text(&self, widget: u32) -> Option<String> {
+        match widget {
+            id::DETAIL => self.selected_plugin().map(|p| p.detail(self.machine)),
+            id::STATUS => Some(self.status.clone()),
+            id::MANAGER_LINE => Some(self.manager.status_line()),
+            _ => None,
+        }
+    }
+
+    /// The label of a button widget.
+    pub fn button_label(&self, widget: u32) -> Option<String> {
+        self.ui.widgets().iter().find(|w| w.id == widget).and_then(|w| match &w.kind {
+            Kind::Button { label, .. } => Some(label.clone()),
+            _ => None,
+        })
+    }
+
+    /// Applies one background result. The tick does this for every message that has arrived.
+    pub fn apply_msg(&mut self, msg: Msg) {
+        self.apply(msg);
+    }
+
+    fn selected_plugin(&self) -> Option<&Plugin> {
+        self.plugins.get(self.selected)
+    }
+
+    /// The tree, top to bottom: each plugin, then its modern and legacy builds.
+    fn rows(&self) -> Vec<Row> {
+        (0..self.plugins.len())
+            .flat_map(|i| [Row::Plugin(i), Row::Build { plugin: i, modern: true }, Row::Build { plugin: i, modern: false }])
+            .collect()
+    }
+
+    fn row_height(row: Row) -> f32 {
+        match row {
+            Row::Plugin(_) => layout::PLUGIN_ROW,
+            Row::Build { .. } => layout::BUILD_ROW,
+        }
+    }
+
+    fn content_height(&self) -> f32 {
+        self.rows().iter().map(|r| Self::row_height(*r)).sum()
+    }
+
+    /// The tree row under a point in the list, if any.
+    fn row_at(&self, x: f32, y: f32) -> Option<Row> {
+        if !layout::LIST.contains(Point::new(x, y)) {
+            return None;
+        }
+        let mut top = layout::TREE_TOP - self.scroll;
+        for row in self.rows() {
+            let h = Self::row_height(row);
+            if y >= top && y < top + h {
+                return Some(row);
+            }
+            top += h;
+        }
+        None
+    }
+
+    /// Pushes the current state into the widgets.
+    fn refresh(&mut self) {
+        let m = self.machine;
+        let lit_colour = match self.selected_plugin().and_then(|p| p.status()) {
+            Some(Status::UpToDate) | Some(Status::AheadOfRelease) => (true, GREEN),
+            Some(Status::UpdateAvailable) | Some(Status::Unknown) => (true, AMBER),
+            Some(Status::NotInstalled) => (true, MUTED),
+            None => (false, GREY),
+        };
+        if let Some(Kind::Lamp { colour, lit }) = self.ui.kind_mut(id::LAMP) {
+            *colour = lit_colour.1;
+            *lit = lit_colour.0;
+        }
+        let progress = self.selected_plugin().map(|p| p.progress()).unwrap_or(0.0);
+        if let Some(Kind::Bar { value, .. }) = self.ui.kind_mut(id::BAR) {
+            *value = progress;
+        }
+        let action = match self.selected_plugin() {
+            Some(p) => p.action(m).label,
+            None => String::new(),
+        };
+        set_button(&mut self.ui, id::ACTION, action);
+        set_button(&mut self.ui, id::MANAGER, self.manager.action(m).label);
+
+        let checking = self.plugins.iter().any(|p| matches!(p.latest, Latest::Checking));
+        set_button(&mut self.ui, id::CHECK, if checking { "Checking...".into() } else { "Check now".into() });
+
+        let pending = self.update_candidates().len();
+        let update_label = if !self.bulk.is_empty() || self.bulk_current.is_some() {
+            format!("Working ({} left)", self.bulk.len() + usize::from(self.bulk_current.is_some()))
+        } else if pending == 0 {
+            "All up to date".into()
+        } else {
+            format!("Update all ({pending})")
+        };
+        set_button(&mut self.ui, id::UPDATE_ALL, update_label);
+
+        let installed = self.plugins.iter().filter(|p| !p.bundle_paths().is_empty()).count();
+        let remove_label = if self.removing {
+            "Removing...".into()
+        } else if self.remove_armed {
+            format!("Confirm remove ({installed})")
+        } else {
+            "Remove all".into()
+        };
+        set_button(&mut self.ui, id::REMOVE_ALL, remove_label);
+    }
+
+    /// Plugins with an update or install that Update all can do now.
+    fn update_candidates(&self) -> Vec<usize> {
+        let m = self.machine;
+        self.plugins
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| matches!(p.action(m).action, ButtonAction::Download | ButtonAction::Install))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     fn apply(&mut self, msg: Msg) {
         match msg {
             Msg::Checked { idx, installed, latest } => {
@@ -168,7 +359,6 @@ impl GuiApp {
                     }
                     Err(e) => p.latest = Latest::Failed(e),
                 }
-                // Only the check's own status is replaced; an install result stays until the next action.
                 let all_done = self.plugins.iter().all(|p| !matches!(p.latest, Latest::Checking | Latest::Unchecked));
                 if all_done && self.status.starts_with("Checking") {
                     self.status = "Checked all plugins.".into();
@@ -197,21 +387,46 @@ impl GuiApp {
                         if let Some(work) = self.work.clone() {
                             tasks::check_plugin(&work, idx, &p.name, &p.repo, &p.bundle);
                         }
+                        if self.bulk_current == Some(idx) {
+                            self.bulk_current = None;
+                        }
                     }
                     Err(reason) => {
                         p.install = InstallState::Failed(reason.clone());
                         self.status = format!("Install failed: {reason}");
+                        if self.bulk_current == Some(idx) {
+                            self.bulk_current = None;
+                            self.bulk.clear();
+                            self.status.push_str(" Update all stopped.");
+                        }
                     }
+                }
+            }
+            Msg::Removed { result } => {
+                self.removing = false;
+                match result {
+                    Ok(()) => {
+                        self.status = "Removed the OpenGrid plugins. Checking the system again...".into();
+                        self.check_all();
+                    }
+                    Err(e) => self.status = format!("Removal failed: {e}"),
                 }
             }
             Msg::Downloaded { target, asset, result } => {
                 let outcome = match result {
                     Ok(path) => {
-                        self.status = format!("Downloaded and checked {asset}. Press the button to open it.");
+                        self.status = format!("Downloaded and checked {asset}.");
                         Download::Verified { asset, path }
                     }
                     Err(reason) => {
                         self.status = format!("Download of {asset} failed: {reason}");
+                        if let Target::Plugin(i) = target {
+                            if self.bulk_current == Some(i) {
+                                self.bulk_current = None;
+                                self.bulk.clear();
+                                self.status.push_str(" Update all stopped.");
+                            }
+                        }
                         Download::Failed { asset, reason }
                     }
                 };
@@ -221,11 +436,6 @@ impl GuiApp {
         self.refresh();
     }
 
-    /// Applies one background result. The tick does this for every message that has arrived.
-    pub fn apply_msg(&mut self, msg: Msg) {
-        self.apply(msg);
-    }
-
     fn download_mut(&mut self, target: Target) -> &mut Download {
         match target {
             Target::Plugin(i) => &mut self.plugins[i].download,
@@ -233,75 +443,50 @@ impl GuiApp {
         }
     }
 
-    pub fn plugins(&self) -> &[Plugin] {
-        &self.plugins
-    }
-
-    pub fn manager(&self) -> &Manager {
-        &self.manager
-    }
-
-    pub fn status(&self) -> &str {
-        &self.status
-    }
-
-    /// The text of a text widget, for tests and for the window's own checks.
-    pub fn text(&self, widget: u32) -> Option<String> {
-        self.ui.widgets().iter().find(|w| w.id == widget).and_then(|w| match &w.kind {
-            Kind::Text { body, .. } => Some(body.clone()),
-            _ => None,
-        })
-    }
-
-    /// The label of a button widget.
-    pub fn button_label(&self, widget: u32) -> Option<String> {
-        self.ui.widgets().iter().find(|w| w.id == widget).and_then(|w| match &w.kind {
-            Kind::Button { label, .. } => Some(label.clone()),
-            _ => None,
-        })
-    }
-
-    fn selected_plugin(&self) -> Option<&Plugin> {
-        self.plugins.get(self.selected)
-    }
-
-    /// Pushes the current state into the widgets.
-    fn refresh(&mut self) {
+    /// One step of Update all: start the next plugin's download, install a verified archive, or move on.
+    fn advance_bulk(&mut self) -> bool {
+        if self.bulk_current.is_none() {
+            match self.bulk.pop_front() {
+                Some(i) => self.bulk_current = Some(i),
+                None => return false,
+            }
+        }
+        let idx = self.bulk_current.expect("set above");
         let m = self.machine;
-        let rows: Vec<String> = self.plugins.iter().map(|p| p.list_row()).collect();
-        let selected = self.selected;
-        if let Some(Kind::List { rows: r, selected: s, .. }) = self.ui.kind_mut(id::LIST) {
-            *r = rows;
-            *s = selected;
+        let p = &self.plugins[idx];
+        if matches!(p.download, Download::Running { .. }) || p.install == InstallState::Running {
+            return false;
         }
-        let detail = match self.selected_plugin() {
-            Some(p) => p.detail(m),
-            None => "No plugins in the catalogue.".to_string(),
-        };
-        set_text(&mut self.ui, id::DETAIL, detail);
-        set_text(&mut self.ui, id::STATUS, self.status.clone());
-        set_text(&mut self.ui, id::MANAGER_LINE, self.manager.status_line());
-
-        let (lit, colour) = match self.selected_plugin().and_then(|p| p.status()) {
-            Some(Status::UpToDate) | Some(Status::AheadOfRelease) => (true, GREEN),
-            Some(Status::UpdateAvailable) => (true, AMBER),
-            Some(Status::NotInstalled) => (true, GREY),
-            Some(Status::Unknown) => (true, AMBER),
-            None => (false, GREY),
-        };
-        if let Some(Kind::Lamp { colour: c, lit: l }) = self.ui.kind_mut(id::LAMP) {
-            *c = colour;
-            *l = lit;
+        let has_archive = p.archive(m).is_some();
+        match (&p.download, &p.install) {
+            (Download::Verified { .. }, InstallState::Idle) if has_archive => {
+                self.start_install(idx);
+                true
+            }
+            (Download::Verified { .. }, _) => {
+                // A PKG, DMG or setup file is opened by hand; Update all stops at the verified file.
+                self.bulk_current = None;
+                true
+            }
+            _ => match p.action(m).action {
+                ButtonAction::Download => {
+                    let installer = p.installer(m).cloned();
+                    let (repo, version) = match p.release() {
+                        Some(r) => (r.repo.clone(), r.version.clone()),
+                        None => {
+                            self.bulk_current = None;
+                            return true;
+                        }
+                    };
+                    self.start_download(Target::Plugin(idx), &repo, &version, installer);
+                    true
+                }
+                _ => {
+                    self.bulk_current = None;
+                    true
+                }
+            },
         }
-        let progress = self.selected_plugin().map(|p| p.progress()).unwrap_or(0.0);
-        if let Some(Kind::Bar { value, .. }) = self.ui.kind_mut(id::BAR) {
-            *value = progress;
-        }
-        let action_label = self.selected_plugin().map(|p| p.action(m).label).unwrap_or_default();
-        set_button(&mut self.ui, id::ACTION, action_label);
-        set_button(&mut self.ui, id::MANAGER, self.manager.action(m).label);
-        let checking = self.plugins.iter().any(|p| matches!(p.latest, Latest::Checking));
-        set_button(&mut self.ui, id::CHECK, if checking { "Checking...".into() } else { "Check now".into() });
     }
 
     fn press(&mut self, button: u32) {
@@ -309,6 +494,21 @@ impl GuiApp {
             id::CHECK => {
                 if self.work.is_some() {
                     self.check_all();
+                }
+            }
+            id::UPDATE_ALL => {
+                if self.work.is_none() {
+                    self.status = "Demo data: Update all is off in this mode.".into();
+                } else if !self.bulk.is_empty() || self.bulk_current.is_some() {
+                    self.status = "Update all is already running.".into();
+                } else {
+                    let list = self.update_candidates();
+                    if list.is_empty() {
+                        self.status = "Everything is up to date.".into();
+                    } else {
+                        self.status = format!("Updating {} plugin(s). Each install asks for your password.", list.len());
+                        self.bulk = list.into();
+                    }
                 }
             }
             id::ACTION => {
@@ -326,6 +526,7 @@ impl GuiApp {
                     ButtonAction::Install => self.start_install(self.selected),
                 }
             }
+            id::REMOVE_ALL => self.remove_all(),
             id::MANAGER => {
                 let plan = self.manager.action(self.machine);
                 let release = self.manager.release().cloned();
@@ -346,6 +547,37 @@ impl GuiApp {
             _ => {}
         }
         self.refresh();
+    }
+
+    /// Remove all: the first press arms it and names what it will remove; the second removes the
+    /// bundle folders of every OpenGrid plugin that is installed, after the administrator prompt.
+    fn remove_all(&mut self) {
+        let paths: Vec<std::path::PathBuf> = self.plugins.iter().flat_map(|p| p.bundle_paths()).collect();
+        if self.removing {
+            return;
+        }
+        if paths.is_empty() {
+            self.remove_armed = false;
+            self.status = "No OpenGrid plugins are installed.".into();
+            return;
+        }
+        if !self.remove_armed {
+            self.remove_armed = true;
+            self.status = format!("Press Remove all again to delete {} plugin folder(s) from the system folders.", paths.len());
+            return;
+        }
+        self.remove_armed = false;
+        if self.dry_run {
+            self.status = format!("(dry run) would remove {} folder(s): {}", paths.len(), paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+            return;
+        }
+        let Some(work) = self.work.clone() else {
+            self.status = "Demo data: removal is off in this mode.".into();
+            return;
+        };
+        self.removing = true;
+        self.status = format!("Removing {} plugin folder(s). Approve the system prompt.", paths.len());
+        tasks::remove_bundles(&work, paths);
     }
 
     fn start_download(&mut self, target: Target, repo: &str, version: &Version, installer: Option<ogpm_manifest::Asset>) {
@@ -418,17 +650,90 @@ impl GuiApp {
         }
     }
 
-}
+    /// Draws the tree rows that fit in the list, one plugin with its two builds at a time.
+    fn paint_tree(&self, scene: &mut Scene) {
+        let inner = Rect::new(layout::LIST.x, layout::LIST.y, layout::LIST.w, layout::LIST.h);
+        scene.clip_round(inner, 6.0);
+        let mut top = layout::TREE_TOP - self.scroll;
+        for (i, p) in self.plugins.iter().enumerate() {
+            let selected = i == self.selected;
+            let row_h = layout::PLUGIN_ROW;
+            if selected {
+                scene.fill_round(Rect::new(layout::LIST.x + 6.0, top - 2.0, layout::LIST.w - 12.0, row_h), 4.0, Color(0x6639f2ff), Color(0x33ff4fd8), true);
+            }
+            let name = match p.release() {
+                Some(r) => format!("{}  {}", p.name, r.version),
+                None => p.name.clone(),
+            };
+            let colour = if selected { INK } else { MUTED };
+            scene.text(Point::new(layout::LIST.x + PAD, top + row_h / 2.0), text::ellipsize(&name, TEXT, layout::LIST.w - 2.0 * PAD), colour, TEXT, false);
+            top += row_h;
+            for modern in [true, false] {
+                let builds = p.builds(self.machine);
+                let build = builds.iter().find(|b| b.modern == modern);
+                let (label, colour) = match build {
+                    Some(b) if b.runnable => (
+                        match &b.min_os {
+                            Some(v) => format!("{} from {v}", if modern { "Modern" } else { "Legacy" }),
+                            None => format!("{} (any system)", if modern { "Modern" } else { "Legacy" }),
+                        },
+                        if modern { CYAN } else { MAGENTA },
+                    ),
+                    Some(b) => (
+                        format!("{} needs {}", if modern { "Modern" } else { "Legacy" }, b.min_os.as_ref().map(|v| v.to_string()).unwrap_or_default()),
+                        GREY,
+                    ),
+                    None => (format!("{} not published", if modern { "Modern" } else { "Legacy" }), GREY),
+                };
+                scene.text(Point::new(layout::LIST.x + 2.0 * PAD, top + layout::BUILD_ROW / 2.0), text::ellipsize(&label, TEXT, layout::LIST.w - 3.0 * PAD), colour, TEXT, false);
+                top += layout::BUILD_ROW;
+            }
+        }
+        scene.pop_clip();
+    }
 
-fn set_text(ui: &mut Ui, id: u32, body: String) {
-    if let Some(Kind::Text { body: b, .. }) = ui.kind_mut(id) {
-        *b = body;
+    fn paint_detail(&self, scene: &mut Scene) {
+        let r = layout::DETAIL;
+        scene.clip_round(r, 6.0);
+        let body = self.text(id::DETAIL).unwrap_or_else(|| "No plugins in the catalogue.".into());
+        let lh = text::line_height(TEXT);
+        let width = r.w - 2.0 * PAD - 30.0;
+        let mut y = r.y + PAD + lh / 2.0;
+        for line in body.lines() {
+            let colour = if line.starts_with("- ") { CYAN } else if line.starts_with("Status:") { AMBER } else { INK };
+            for wrapped in text::wrap(line, TEXT, width) {
+                scene.text(Point::new(r.x + PAD, y), wrapped, colour, TEXT, false);
+                y += lh;
+            }
+        }
+        scene.pop_clip();
     }
 }
 
 fn set_button(ui: &mut Ui, id: u32, label: String) {
     if let Some(Kind::Button { label: l, .. }) = ui.kind_mut(id) {
         *l = label;
+    }
+}
+
+/// The background: a dark gradient, a magenta and cyan grid, a glowing horizon and neon panels.
+fn paint_background(scene: &mut Scene, width: f32, height: f32) {
+    scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff05030d), Color(0xff0a1030), true);
+    let step = 48.0;
+    let mut x = 0.0;
+    while x <= width {
+        scene.line(Point::new(x, 0.0), Point::new(x, height), Color(0x2a39f2ff), 1.0);
+        x += step;
+    }
+    let mut y = 0.0;
+    while y <= height {
+        scene.line(Point::new(0.0, y), Point::new(width, y), Color(0x22ff4fd8), 1.0);
+        y += step;
+    }
+    scene.fill_rect(Rect::new(0.0, height * 0.72, width, height * 0.28), Color(0x00ff4fd8), Color(0x33ff4fd8), true);
+    for (r, edge) in [(layout::LIST, CYAN), (layout::DETAIL, MAGENTA)] {
+        scene.fill_round(r, 6.0, Color(0xd00a0d1f), Color(0xd00d1430), true);
+        scene.stroke_round(r, 6.0, edge, 1.5);
     }
 }
 
@@ -440,23 +745,47 @@ impl App for GuiApp {
                 self.apply(msg);
                 changed = true;
             }
+            if self.advance_bulk() {
+                self.refresh();
+                changed = true;
+            }
             return changed;
         }
-        let response = self.ui.event(e);
-        match response.action {
-            Some(Action::Selected { id: list, index }) if list == id::LIST => {
-                self.selected = index;
-                self.refresh();
+        if let Event::MouseWheel { x, y, dy } = e {
+            if layout::LIST.contains(Point::new(x, y)) {
+                let max = (self.content_height() - layout::LIST.h + 24.0).max(0.0);
+                self.scroll = (self.scroll - dy * layout::BUILD_ROW).clamp(0.0, max);
+                return true;
             }
-            Some(Action::Pressed(button)) => self.press(button),
-            _ => {}
+        }
+        if let Event::MouseDown { x, y } = e {
+            if let Some(row) = self.row_at(x, y) {
+                let idx = match row {
+                    Row::Plugin(i) | Row::Build { plugin: i, .. } => i,
+                };
+                self.selected = idx;
+                self.refresh();
+                return true;
+            }
+        }
+        let response = self.ui.event(e);
+        if let Some(Action::Pressed(button)) = response.action {
+            if button != id::REMOVE_ALL {
+                self.remove_armed = false;
+            }
+            self.press(button);
         }
         response.redraw
     }
 
     fn paint(&mut self, scene: &mut Scene, width: f32, height: f32) {
-        draw_panel(scene, Rect::new(0.0, 0.0, width, height), Color(0xff4a4f55), Color(0xff2a2d31), 1);
-        scene.text(Point::new(24.0, 26.0), "OPENGRID PLUGIN MANAGER", INK, 16.0, false);
+        paint_background(scene, width, height);
+        scene.text(Point::new(28.0, 44.0), "OPENGRID PLUGIN MANAGER", CYAN, 26.0, false);
+        scene.text(Point::new(28.0, 74.0), text::ellipsize(&self.manager.status_line(), TEXT, width - 56.0), MUTED, TEXT, false);
+        self.paint_tree(scene);
+        self.paint_detail(scene);
         self.ui.paint(scene);
+        let status = text::ellipsize(&self.status, TEXT, width - 48.0);
+        scene.text(Point::new(24.0, layout::STATUS_Y), status, INK, TEXT, false);
     }
 }

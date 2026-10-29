@@ -462,6 +462,7 @@ dependencies = [
  "ogpm-manifest",
  "ogpm-scan",
  "ogpm-updater",
+ "plist",
  "serde",
  "serde_json",
  "sha2",

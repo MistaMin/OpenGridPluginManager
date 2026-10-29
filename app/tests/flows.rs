@@ -3,7 +3,7 @@
 //! responses, so the checks and downloads run for real without touching GitHub.
 
 use goodlookindri_shell::{App, Event};
-use ogpm_app::app::{id, GuiApp};
+use ogpm_app::app::{id, layout, GuiApp};
 use ogpm_app::demo;
 use ogpm_app::model::{parse_catalog, Latest, Machine, Manager, Plugin};
 use ogpm_app::tasks::channel_work;
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const MAC: Machine = Machine { platform: Platform::MacOs, cpu: Arch::Arm64 };
+const MAC: Machine = Machine { platform: Platform::MacOs, cpu: Arch::Arm64, os: [15, 7, 5] };
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/updater/tests/fixtures").join(name);
@@ -76,12 +76,12 @@ fn click(app: &mut GuiApp, x: f32, y: f32) {
     app.event(Event::MouseUp { x, y });
 }
 
-/// Centre of list row `k`, and of the buttons, from the window layout.
+/// Centre of plugin row `k` in the tree, and of the buttons, from the window layout.
 fn row(k: usize) -> (f32, f32) {
-    (60.0, 93.0 + 18.0 * k as f32)
+    layout::plugin_row_centre(k)
 }
-const ACTION_BUTTON: (f32, f32) = (465.0, 479.0);
-const CHECK_BUTTON: (f32, f32) = (84.0, 479.0);
+const ACTION_BUTTON: (f32, f32) = (282.0, 614.0);
+const CHECK_BUTTON: (f32, f32) = (88.0, 614.0);
 
 fn pump_until(app: &mut GuiApp, what: &str, mut done: impl FnMut(&GuiApp) -> bool) {
     let start = Instant::now();

@@ -26,6 +26,7 @@ pub enum Msg {
     Progress { target: Target, done: u64, total: u64 },
     Downloaded { target: Target, asset: String, result: Result<PathBuf, String> },
     Installed { idx: usize, result: Result<(), String> },
+    Removed { result: Result<(), String> },
 }
 
 /// A `Work` and the receiving end of its channel. The window keeps the receiver.
@@ -162,5 +163,21 @@ pub fn download(work: &Work, target: Target, repo: &str, version: &Version, asse
             .map(|_| dest.clone())
             .map_err(|e| e.to_string());
         let _ = work.tx.send(Msg::Downloaded { target, asset: name, result });
+    });
+}
+
+/// Removes the given bundle folders from the install root, with the administrator prompt.
+pub fn remove_bundles(work: &Work, paths: Vec<PathBuf>) {
+    let work = work.clone();
+    thread::spawn(move || {
+        let system = work.install_root == Path::new("/");
+        let script = install::removal_script(work.machine.platform, &paths, system);
+        let name = if work.machine.platform == Platform::Windows { "remove.ps1" } else { "remove.sh" };
+        let folder = work.downloads.join("removal");
+        let result = std::fs::create_dir_all(&folder)
+            .and_then(|_| std::fs::write(folder.join(name), script))
+            .map_err(|e| format!("cannot write the removal script: {e}"))
+            .and_then(|_| install::run(work.machine.platform, &folder.join(name), work.elevate));
+        let _ = work.tx.send(Msg::Removed { result });
     });
 }

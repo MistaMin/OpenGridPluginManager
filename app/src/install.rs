@@ -384,3 +384,42 @@ mod tests {
     }
 }
 
+
+/// Script that removes the given bundle folders. On the system root it also restarts the audio unit
+/// registrar, so hosts drop the removed units. Test roots pass system = false.
+pub fn removal_script(platform: Platform, paths: &[PathBuf], system: bool) -> String {
+    match platform {
+        Platform::Windows => {
+            let mut s = String::from("\u{feff}$ErrorActionPreference = 'Stop'\n");
+            for p in paths {
+                s.push_str(&format!("Remove-Item -LiteralPath {} -Recurse -Force -ErrorAction SilentlyContinue\n", ps_quote(&p.to_string_lossy())));
+            }
+            s
+        }
+        _ => {
+            let mut s = String::from("#!/bin/sh\nset -e\n");
+            for p in paths {
+                s.push_str(&format!("rm -rf {}\n", sh_quote(&p.to_string_lossy())));
+            }
+            if system {
+                s.push_str("/usr/bin/killall -9 AudioComponentRegistrar 2>/dev/null || true\n");
+            }
+            s
+        }
+    }
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+
+    #[test]
+    fn removal_lists_only_the_given_paths_and_restarts_audio_only_on_the_system_root() {
+        let paths = vec![PathBuf::from("/Library/Audio/Plug-Ins/VST3/HybridEQ.vst3")];
+        let s = removal_script(Platform::MacOs, &paths, true);
+        assert!(s.contains("rm -rf '/Library/Audio/Plug-Ins/VST3/HybridEQ.vst3'"));
+        assert!(s.contains("AudioComponentRegistrar"));
+        assert!(!removal_script(Platform::MacOs, &paths, false).contains("killall"));
+        assert!(removal_script(Platform::Windows, &paths, true).contains("Remove-Item -LiteralPath"));
+    }
+}

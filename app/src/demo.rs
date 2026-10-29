@@ -47,9 +47,15 @@ pub fn plugins() -> Vec<Plugin> {
                 let r = resolve(&entry.repo, &json::release(BLUE_LATEST).unwrap(), None).unwrap();
                 (r.clone(), vec![r])
             }
-            _ => {
+            "Tube Channel" => {
                 let r = resolve(&entry.repo, &json::release(TUBE_LATEST).unwrap(), None).unwrap();
                 (r.clone(), vec![r])
+            }
+            _ => {
+                // No captured release for this plugin: the demo says so instead of inventing one.
+                p.latest = Latest::Failed("no captured release in demo mode".into());
+                out.push(p);
+                continue;
             }
         };
         p.installed = Some(match entry.name.as_str() {

@@ -14,6 +14,15 @@ pub const MAX_BULLETS: usize = 8;
 pub struct Machine {
     pub platform: Platform,
     pub cpu: Arch,
+    /// The system version as [major, minor, patch]: macOS 10.6.8 is [10, 6, 8], Windows is [10, 0, 0].
+    pub os: [u64; 3],
+}
+
+/// The macOS version from SystemVersion.plist, or None when it cannot be read.
+fn macos_version() -> Option<Version> {
+    let value = plist::Value::from_file("/System/Library/CoreServices/SystemVersion.plist").ok()?;
+    let product = value.as_dictionary()?.get("ProductVersion")?.as_string()?.to_string();
+    Version::parse(&product)
 }
 
 impl Machine {
@@ -26,7 +35,12 @@ impl Machine {
             Platform::Linux
         };
         let cpu = if cfg!(target_arch = "aarch64") { Arch::Arm64 } else { Arch::X64 };
-        Machine { platform, cpu }
+        let os = match platform {
+            Platform::MacOs => macos_version().map(|v| v.triple()).unwrap_or([10, 6, 8]),
+            Platform::Windows => [10, 0, 0],
+            _ => [0, 0, 0],
+        };
+        Machine { platform, cpu, os }
     }
 }
 
@@ -183,6 +197,33 @@ impl Plugin {
         self.release()?.installer(m.platform, m.cpu)
     }
 
+    /// The installed bundle folders of this plugin, for removal.
+    pub fn bundle_paths(&self) -> Vec<PathBuf> {
+        self.installed.as_ref().map(|i| i.bundles.iter().map(|b| b.path.clone()).collect()).unwrap_or_default()
+    }
+
+    /// Every build this release offers for `m`'s platform, with whether this system can run it.
+    /// A build is modern when it needs the current systems (macOS 11 or later, Windows 10 or later)
+    /// and legacy when it runs on older ones.
+    pub fn builds(&self, m: Machine) -> Vec<Build> {
+        let Some(release) = self.release() else { return Vec::new() };
+        let modern_from = if m.platform == Platform::Windows { 10 } else { 11 };
+        release
+            .assets
+            .iter()
+            .filter(|a| a.platform == m.platform && a.kind.is_installer())
+            .map(|a| {
+                let modern = a.min_os.as_ref().is_none_or(|v| v.major_at_least(modern_from));
+                Build {
+                    name: a.name.clone(),
+                    modern,
+                    min_os: a.min_os.clone(),
+                    runnable: a.min_os.as_ref().is_none_or(|v| v.triple() <= m.os),
+                }
+            })
+            .collect()
+    }
+
     /// The action button for this plugin. Download state takes priority over the version state.
     pub fn action(&self, m: Machine) -> ButtonPlan {
         let Some(release) = self.release() else {
@@ -192,6 +233,11 @@ impl Plugin {
             });
         };
         let installer = self.installer(m);
+        if let Some(min) = installer.and_then(|a| a.min_os.clone()) {
+            if min.triple() > m.os {
+                return none(format!("Needs {} {} or later", if m.platform == Platform::Windows { "Windows" } else { "macOS" }, min));
+            }
+        }
         if self.install == InstallState::Running {
             return none("Installing...");
         }
@@ -309,6 +355,16 @@ impl Plugin {
     }
 }
 
+/// One build of a release, for the modern and legacy tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Build {
+    pub name: String,
+    pub modern: bool,
+    pub min_os: Option<Version>,
+    /// False when this system is older than the build's minimum: such builds are greyed out.
+    pub runnable: bool,
+}
+
 /// The manager's own update state, from its own repository's releases.
 #[derive(Clone, Debug)]
 pub struct Manager {
@@ -364,7 +420,7 @@ mod tests {
     use ogpm_scan::{Bundle, Format, VersionSource};
 
     fn machine_mac_arm() -> Machine {
-        Machine { platform: Platform::MacOs, cpu: Arch::Arm64 }
+        Machine { platform: Platform::MacOs, cpu: Arch::Arm64, os: [15, 7, 5] }
     }
 
     fn entry() -> CatalogEntry {
@@ -435,9 +491,9 @@ mod tests {
         let p = checked(None, release("v1.6.13", &["x"]));
         assert_eq!(p.status(), Some(Status::NotInstalled));
         assert_eq!(p.action(machine_mac_arm()).label, "Install 1.6.13");
-        let win = Machine { platform: Platform::Windows, cpu: Arch::X64 };
+        let win = Machine { platform: Platform::Windows, cpu: Arch::X64, os: [10, 0, 0] };
         assert_eq!(p.action(win).label, "Install 1.6.13", "the x64 MSI is the Windows installer");
-        let linux = Machine { platform: Platform::Linux, cpu: Arch::X64 };
+        let linux = Machine { platform: Platform::Linux, cpu: Arch::X64, os: [0, 0, 0] };
         assert_eq!(p.action(linux), none("No installer for this system"));
     }
 
@@ -485,7 +541,7 @@ mod tests {
         let rel = resolve("x/y", &raw, None).unwrap();
         let mut p = checked(Some("0.9"), rel);
         p.download = Download::Verified { asset: "x".into(), path: PathBuf::from("/d/x.zip") };
-        let win = Machine { platform: Platform::Windows, cpu: Arch::X64 };
+        let win = Machine { platform: Platform::Windows, cpu: Arch::X64, os: [10, 0, 0] };
         assert_eq!(p.action(win).label, "Show download");
     }
 
