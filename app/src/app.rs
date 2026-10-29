@@ -757,10 +757,10 @@ impl GuiApp {
 /// The background: a plain dark grey window with two flat panels, in the style of a
 /// utility app. No glow, grid or scanlines.
 fn paint_background(scene: &mut Scene, width: f32, height: f32) {
-    scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff262626), Color(0xff262626), true);
+    scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff333333), Color(0xff333333), true);
     for r in [layout::LIST, layout::DETAIL] {
-        scene.fill_round(r, 4.0, Color(0xff2f2f2f), Color(0xff2f2f2f), true);
-        scene.stroke_round(r, 4.0, Color(0xff4a4a4a), 1.0);
+        scene.fill_round(r, 4.0, Color(0xff121212), Color(0xff121212), true);
+        scene.stroke_round(r, 4.0, Color(0xff3a3a3a), 1.0);
     }
 }
 
