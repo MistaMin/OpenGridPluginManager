@@ -78,14 +78,14 @@ pub mod layout {
     }
 }
 
-const INK: Color = Color(0xffd8fbff);
-const MUTED: Color = Color(0xff5f8f98);
-const CYAN: Color = Color(0xff39f2ff);
-const ACID: Color = Color(0xffd7ff3a);
-const GREEN: Color = Color(0xff5be85a);
-const AMBER: Color = Color(0xffffb020);
-const RED: Color = Color(0xffff3b4a);
-const GREY: Color = Color(0xff5c6676);
+const INK: Color = Color(0xffe8e8e8);
+const MUTED: Color = Color(0xff9a9a9a);
+const CYAN: Color = Color(0xff4f9dff);
+const ACID: Color = Color(0xffe8e8e8);
+const GREEN: Color = Color(0xff5bc46a);
+const AMBER: Color = Color(0xffe0a030);
+const RED: Color = Color(0xffe0584f);
+const GREY: Color = Color(0xff6b6b6b);
 
 /// One line of the tree: a plugin, or one of its two builds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,11 +175,9 @@ fn build_ui() -> Ui {
 
 fn paint_button(scene: &mut Scene, b: &Button, hover: bool) {
     let r = b.rect;
-    scene.fill_round(r, 8.0, Color(0xe00a0d1f), Color(0xe0121a3a), true);
-    if hover {
-        scene.stroke_round(r.expanded(3.0), 10.0, Color(0x66ffffff).with_alpha(0.35), 4.0);
-    }
-    scene.stroke_round(r, 8.0, b.colour, if hover { 2.5 } else { 1.5 });
+    let fill = if hover { Color(0xff484848) } else { Color(0xff3a3a3a) };
+    scene.fill_round(r, 4.0, fill, fill, true);
+    scene.stroke_round(r, 4.0, Color(0xff5c5c5c), 1.0);
     let (cx, cy) = layout::centre(r);
     let label = text::ellipsize(&b.label, TEXT, r.w - 16.0);
     scene.text(Point::new(cx, cy), label, b.colour, TEXT, true);
@@ -756,32 +754,13 @@ impl GuiApp {
     }
 }
 
-/// The background: an unlit CRT screen. Dark teal glass, a faint phosphor grid,
-/// scanlines, a bezel around the edge and a header strip. The panels sit on the glass.
+/// The background: a plain dark grey window with two flat panels, in the style of a
+/// utility app. No glow, grid or scanlines.
 fn paint_background(scene: &mut Scene, width: f32, height: f32) {
-    scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff010a0c), Color(0xff06201f), true);
-    let step = 48.0;
-    let mut x = 0.0;
-    while x <= width {
-        scene.line(Point::new(x, 0.0), Point::new(x, height), Color(0x1639f2ff), 1.0);
-        x += step;
-    }
-    let mut y = 0.0;
-    while y <= height {
-        scene.line(Point::new(0.0, y), Point::new(width, y), Color(0x1639f2ff), 1.0);
-        y += step;
-    }
-    scene.fill_rect(Rect::new(0.0, 0.0, width, 64.0), Color(0x2233f2ff), Color(0x0033f2ff), true);
-    scene.line(Point::new(0.0, 64.0), Point::new(width, 64.0), Color(0x9939f2ff), 1.0);
-    let mut y = 0.0;
-    while y <= height {
-        scene.line(Point::new(0.0, y), Point::new(width, y), Color(0x33000000), 1.0);
-        y += 3.0;
-    }
-    scene.stroke_round(Rect::new(4.0, 4.0, width - 8.0, height - 8.0), 14.0, Color(0x6639f2ff), 3.0);
-    for (r, edge) in [(layout::LIST, CYAN), (layout::DETAIL, ACID)] {
-        scene.fill_round(r, 6.0, Color(0xe0020f12), Color(0xe0031a1c), true);
-        scene.stroke_round(r, 6.0, edge, 1.5);
+    scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff262626), Color(0xff262626), true);
+    for r in [layout::LIST, layout::DETAIL] {
+        scene.fill_round(r, 4.0, Color(0xff2f2f2f), Color(0xff2f2f2f), true);
+        scene.stroke_round(r, 4.0, Color(0xff4a4a4a), 1.0);
     }
 }
 
@@ -837,7 +816,7 @@ impl App for GuiApp {
 
     fn paint(&mut self, scene: &mut Scene, width: f32, height: f32) {
         paint_background(scene, width, height);
-        scene.text(Point::new(28.0, 40.0), "OPENGRID // PLUGIN MANAGER", CYAN, 26.0, false);
+        scene.text(Point::new(28.0, 40.0), "OpenGrid Plugin Manager", INK, 24.0, false);
         scene.text(Point::new(28.0, 84.0), text::ellipsize(&self.manager.status_line(), TEXT, width - 56.0), MUTED, TEXT, false);
         self.paint_tree(scene);
         self.paint_detail(scene);
