@@ -370,7 +370,8 @@ impl GuiApp {
         };
         self.set_label(id::UPDATE_ALL, update_label);
 
-        let installed = self.plugins.iter().filter(|p| !p.bundle_paths().is_empty()).count();
+        let machine = self.machine;
+        let installed = self.plugins.iter().filter(|p| !p.bundle_paths().is_empty() && p.installer(machine).is_some()).count();
         let remove_label = if self.removing {
             "Removing...".into()
         } else if self.remove_armed {
@@ -597,18 +598,29 @@ impl GuiApp {
     /// Remove all: the first press arms it and names what it will remove; the second removes the
     /// bundle folders of every OpenGrid plugin that is installed, after the administrator prompt.
     fn remove_all(&mut self) {
-        let paths: Vec<std::path::PathBuf> = self.plugins.iter().flat_map(|p| p.bundle_paths()).collect();
+        // Only plugins with a published installer for this system are removed, so every removed
+        // plugin can be reinstalled from the site. The scan already limits bundles to the system folders.
+        let machine = self.machine;
+        let (reinstallable, kept): (Vec<&Plugin>, Vec<&Plugin>) =
+            self.plugins.iter().filter(|p| !p.bundle_paths().is_empty()).partition(|p| p.installer(machine).is_some());
+        let kept_names: Vec<String> = kept.iter().map(|p| p.name.clone()).collect();
+        let paths: Vec<std::path::PathBuf> = reinstallable.iter().flat_map(|p| p.bundle_paths()).collect();
         if self.removing {
             return;
         }
         if paths.is_empty() {
             self.remove_armed = false;
-            self.status = "No OpenGrid plugins are installed.".into();
+            self.status = if kept_names.is_empty() {
+                "No OpenGrid plugins are installed.".into()
+            } else {
+                format!("Not removed, no published installer for this system: {}.", kept_names.join(", "))
+            };
             return;
         }
         if !self.remove_armed {
             self.remove_armed = true;
-            self.status = format!("Press Remove all again to delete {} plugin folder(s) from the system folders.", paths.len());
+            let skipped = if kept_names.is_empty() { String::new() } else { format!(" Kept (no published installer): {}.", kept_names.join(", ")) };
+            self.status = format!("Press Remove all again to delete {} plugin folder(s) from the system folders.{skipped}", paths.len());
             return;
         }
         self.remove_armed = false;
