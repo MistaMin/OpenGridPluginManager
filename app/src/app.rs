@@ -769,6 +769,35 @@ impl GuiApp {
     }
 }
 
+/// The OpenGrid mark (opengrid-studio/assets/logos/opengrid-mark.svg) drawn at `size` pixels square.
+/// The toolkit has no image command, so the mark's shapes are drawn directly. The SVG's gradient
+/// outline is a flat colour here, and the node colours match the SVG.
+fn paint_logo(scene: &mut Scene, at: Point, size: f32) {
+    let s = size / 64.0;
+    let p = |x: f32, y: f32| Point::new(at.x + x * s, at.y + y * s);
+    scene.fill_round(Rect::new(at.x, at.y, size, size), 16.0 * s, Color(0xff0d111a), Color(0xff0d111a), true);
+    scene.stroke_round(Rect::new(at.x, at.y, size, size).expanded(-1.25 * s), 16.0 * s, Color(0xff818cf8), 2.5 * s);
+    let grid = Color(0x26ffffff);
+    for y in [20.0, 32.0, 44.0] {
+        scene.line(p(18.0, y), p(46.0, y), grid, 1.5 * s);
+    }
+    for x in [20.0, 32.0, 44.0] {
+        scene.line(p(x, 18.0), p(x, 46.0), grid, 1.5 * s);
+    }
+    let blue = Color(0xff38bdf8);
+    let violet = Color(0xff818cf8);
+    let amber = Color(0xfff59e0b);
+    for (x, y, r, c) in [
+        (20.0, 20.0, 3.5, blue), (32.0, 20.0, 3.0, violet), (44.0, 20.0, 3.5, amber),
+        (20.0, 32.0, 3.0, blue), (44.0, 32.0, 3.0, amber),
+        (20.0, 44.0, 3.5, blue), (32.0, 44.0, 3.0, violet), (44.0, 44.0, 3.5, amber),
+    ] {
+        scene.fill_ellipse_solid(Scene::ellipse_at(p(x, y), r * s), c);
+    }
+    scene.fill_ellipse_solid(Scene::ellipse_at(p(32.0, 32.0), 6.0 * s), Color(0xffffffff));
+    scene.fill_ellipse_solid(Scene::ellipse_at(p(32.0, 32.0), 3.0 * s), blue);
+}
+
 /// The background: a plain dark grey window with two flat panels, in the style of a
 /// utility app. No glow, grid or scanlines.
 fn paint_background(scene: &mut Scene, width: f32, height: f32) {
@@ -831,7 +860,8 @@ impl App for GuiApp {
 
     fn paint(&mut self, scene: &mut Scene, width: f32, height: f32) {
         paint_background(scene, width, height);
-        scene.text(Point::new(28.0, 40.0), "OpenGrid Plugin Manager", INK, 24.0, false);
+        paint_logo(scene, Point::new(28.0, 8.0), 34.0);
+        scene.text(Point::new(74.0, 40.0), "OpenGrid Plugin Manager", INK, 24.0, false);
         scene.text(Point::new(28.0, 84.0), text::ellipsize(&self.manager.status_line(), TEXT, width - 56.0), MUTED, TEXT, false);
         self.paint_tree(scene);
         self.paint_detail(scene);
