@@ -46,6 +46,21 @@ pub fn install_archive(work: &Work, idx: usize, archive: PathBuf, installs: Vec<
     });
 }
 
+/// Runs a downloaded pkg with the administrator prompt. The pkg removes the older versions of
+/// its plugins before it installs the new ones.
+pub fn install_pkg(work: &Work, idx: usize, pkg: PathBuf) {
+    let work = work.clone();
+    thread::spawn(move || {
+        let result = (|| {
+            let folder = pkg.parent().ok_or("the pkg has no folder")?;
+            let script = folder.join("install-pkg.sh");
+            std::fs::write(&script, install::mac_pkg_script(&pkg, &work.install_root)).map_err(|e| format!("cannot write the install script: {e}"))?;
+            install::run(work.machine.platform, &script, work.elevate)
+        })();
+        let _ = work.tx.send(Msg::Installed { idx, result });
+    });
+}
+
 fn run_install(work: &Work, archive: &Path, installs: &[InstallEntry]) -> Result<(), String> {
     let folder = archive.parent().ok_or("the archive has no folder")?;
     // A new folder for every install. An earlier install on the real system root leaves a root-owned

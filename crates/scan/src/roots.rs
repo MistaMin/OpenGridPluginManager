@@ -43,12 +43,17 @@ fn system_dirs() -> Vec<(Format, PathBuf)> {
     let common = std::env::var_os("COMMONPROGRAMFILES")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Common Files"));
-    vec![
+    let mut dirs = vec![
         (Format::Vst3, common.join("VST3")),
         (Format::Clap, common.join("CLAP")),
         (Format::Lv2, common.join("LV2")),
         (Format::Aax, common.join("Avid").join("Audio").join("Plug-Ins")),
-    ]
+    ];
+    // The CLAP specification also names a per-user folder.
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push((Format::Clap, PathBuf::from(local).join("Programs").join("Common").join("CLAP")));
+    }
+    dirs
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

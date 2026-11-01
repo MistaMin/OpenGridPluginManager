@@ -192,6 +192,16 @@ pub fn mac_elevated_command(script: &Path) -> (String, Vec<String>) {
     )
 }
 
+/// The macOS script that runs a signed pkg. The pkg removes older versions itself (its preinstall
+/// step), then installs into the system folders under /Library.
+pub fn mac_pkg_script(pkg: &Path, target: &Path) -> String {
+    format!(
+        "#!/bin/sh\nset -e\n/usr/sbin/installer -pkg {} -target {}\n",
+        sh_quote(&pkg.to_string_lossy()),
+        sh_quote(&target.to_string_lossy())
+    )
+}
+
 /// PowerShell that starts `script` elevated (UAC prompt) and waits for it to finish.
 pub fn windows_elevated_command(script: &Path) -> (String, Vec<String>) {
     // Start-Process joins ArgumentList into a command line. Preserve the inner
@@ -326,6 +336,13 @@ mod tests {
         // The real run clears its own root-owned staging folder; a test root leaves it for the caller.
         assert!(mac_script(staged, &copies, &["Library".into()], Path::new("/"), true).contains("rm -rf '/stage'\n"));
         assert!(!s.contains("rm -rf '/stage'"));
+    }
+
+    #[test]
+    fn the_pkg_script_runs_the_system_installer_with_a_quoted_path() {
+        let s = mac_pkg_script(Path::new("/Users/a b/it's/X.pkg"), Path::new("/"));
+        assert!(s.starts_with("#!/bin/sh\nset -e\n"));
+        assert!(s.contains("/usr/sbin/installer -pkg '/Users/a b/it'\\''s/X.pkg' -target '/'"), "{s}");
     }
 
     #[test]

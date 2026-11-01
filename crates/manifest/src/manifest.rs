@@ -126,7 +126,9 @@ pub fn parse_v2(json: &str) -> Result<ManifestV2, ManifestError> {
         if a.sha256.len() != 64 || !a.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(ManifestError::BadVersion(format!("sha256 of {} is not a SHA-256 digest", a.name)));
         }
-        if a.installs.is_empty() {
+        // A .pkg installs itself, so its install list may be empty. Every other archive needs it,
+        // because the app copies each listed path out of the archive.
+        if a.installs.is_empty() && !a.name.to_ascii_lowercase().ends_with(".pkg") {
             return Err(ManifestError::BadVersion(format!("{} lists no installs", a.name)));
         }
     }
@@ -213,6 +215,15 @@ mod tests {
             other => panic!("expected schema 2, got {other:?}"),
         }
         assert!(matches!(parse_any(GOOD).expect("valid"), Manifest::V1(_)));
+    }
+
+    #[test]
+    fn a_pkg_archive_may_list_no_installs_but_a_zip_may_not() {
+        let pkg = BUNDLES.replace("Blue-Channel-1.0.0-macos-bundles.zip", "Blue-Channel-1.0.0-macos.pkg")
+            .replace("\"installs\": [{\"format\": \"vst3\", \"path\": \"Library/Audio/Plug-Ins/VST3/Blue Channel.vst3\"}]", "\"installs\": []");
+        assert!(parse_any(&pkg).is_ok(), "a pkg needs no install list");
+        let zip = pkg.replace(".pkg", ".zip");
+        assert!(parse_any(&zip).is_err(), "a zip does")
     }
 
     #[test]

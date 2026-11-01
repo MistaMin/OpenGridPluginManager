@@ -128,5 +128,5 @@ One window: a plate with the plugin list (name, installed version, latest versio
 ## Open questions
 
 - App and shell crate names.
-- Whether Linux joins later (the releases already have Linux assets).
+- Linux is not planned: OpenGrid no longer builds Linux binaries.
 - A 10.6.8 machine or VM for testing. CI cannot run 10.6.

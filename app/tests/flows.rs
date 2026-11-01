@@ -199,7 +199,7 @@ fn plugin_with(release: ogpm_manifest::PluginRelease, installed: &str) -> Plugin
 }
 
 #[test]
-fn update_downloads_verifies_and_hands_off_as_a_dry_run() {
+fn update_downloads_verifies_and_installs_a_pkg_as_a_dry_run() {
     let payload = b"pretend installer bytes".to_vec();
     let base = serve(vec![("/dl/Demo-1.1-Installer.pkg".into(), payload.clone())]);
     let scratch = tempfile::tempdir().unwrap();
@@ -214,7 +214,7 @@ fn update_downloads_verifies_and_hands_off_as_a_dry_run() {
     assert!(app.status().starts_with("Downloading Demo-1.1-Installer.pkg"), "{}", app.status());
 
     pump_until(&mut app, "the download", |a| matches!(a.plugins()[0].download, ogpm_app::model::Download::Verified { .. }));
-    assert_eq!(app.button_label(id::ACTION).unwrap(), "Open installer");
+    assert_eq!(app.button_label(id::ACTION).unwrap(), "Install 1.1");
     assert!(app.status().starts_with("Downloaded and checked"), "{}", app.status());
     let path = match &app.plugins()[0].download {
         ogpm_app::model::Download::Verified { path, .. } => path.clone(),
@@ -224,7 +224,7 @@ fn update_downloads_verifies_and_hands_off_as_a_dry_run() {
     assert!(path.starts_with(&downloads), "kept under the downloads folder");
 
     click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
-    assert_eq!(app.status(), "(dry run) /usr/bin/open ".to_string() + &path.to_string_lossy() + ". Approve it in the installer, then press Check now.");
+    assert_eq!(app.status(), format!("(dry run) would run the installer on {} with administrator rights.", path.to_string_lossy()));
 }
 
 #[test]

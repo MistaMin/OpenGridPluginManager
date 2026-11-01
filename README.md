@@ -18,7 +18,7 @@ This folder holds the data layer (Phase 2) and the window (Phase 3).
 ## The window
 
 ```sh
-cargo run -p ogpm-app --bin ogpm-gui                 # live: checks GitHub and this Mac's plugins
+cargo run -p ogpm-app --bin ogpm-gui                 # live: checks opengrid.studio and this Mac's plugins
 cargo run -p ogpm-app --bin ogpm-gui -- --demo       # fixed data, no network
 cargo run -p ogpm-app --bin ogpm-gui -- --dry-run    # installers are printed, not opened
 ```
@@ -26,15 +26,18 @@ cargo run -p ogpm-app --bin ogpm-gui -- --dry-run    # installers are printed, n
 Pressing **Install** or **Update** downloads the file and checks its SHA-256 against the release's
 digest. It is kept only if the digest matches.
 
-- **Bundle archives** (schema 2 manifest, the new release format): the button becomes **Install
-  X**. The app unpacks the archive and copies each bundle into the system plugin folders, replacing
-  the old copy. macOS asks for the administrator password in its own dialog; Windows asks through
-  UAC. The app never sees the password, and it checks the installed copy again afterwards.
-- **Older releases** (PKG, DMG, MSI or setup EXE): the button becomes **Open installer**, which
-  hands the file to the system (`open`, `msiexec`, or the setup EXE). The installer asks for
-  approval. Zip files are shown in their folder.
+- **macOS pkg** (schema 2 manifest, a `.pkg` archive): the button becomes **Install X**. The app runs
+  the pkg with `installer -pkg` after the administrator prompt. The pkg removes the older versions
+  of the plugin first, then installs into `/Library/Audio/Plug-Ins/...` and
+  `/Library/Application Support/Avid/Audio/Plug-Ins`.
+- **Windows zip** (schema 2 manifest): the button becomes **Install X**. The app unpacks the zip and
+  copies each listed path into `C:\Program Files\Common Files\...` (VST3, CLAP, LV2, and AAX under
+  `Avid\Audio\Plug-Ins`), replacing the old copy. Windows asks through UAC. CLAP copies in
+  `%LOCALAPPDATA%\Programs\Common\CLAP` are detected too.
+- **Other releases** (DMG, MSI or setup EXE): the button becomes **Open installer**, which hands
+  the file to the system. macOS zips from older releases still unpack and copy as before.
 
-The app never runs an installer silently.
+The app never sees the administrator password.
 
 The manager checks its own repository (`OGPM_SELF_REPO`, default `MistaMin/OpenGridPluginManager`)
 and offers its installer the same way. That repository is not published yet, so the line says it

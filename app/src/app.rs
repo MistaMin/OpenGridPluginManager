@@ -721,6 +721,10 @@ impl GuiApp {
             Some(w) => w.install_root.clone(),
             None => crate::install::system_root(m.platform),
         };
+        if self.dry_run && archive.kind == ogpm_manifest::Kind::Pkg {
+            self.status = format!("(dry run) would run the installer on {} with administrator rights.", path.display());
+            return;
+        }
         if self.dry_run {
             self.status = format!(
                 "(dry run) would install {} bundle(s) from {} into {} with administrator rights.",
@@ -737,7 +741,11 @@ impl GuiApp {
         let name = p.name.clone();
         self.plugins[idx].install = InstallState::Running;
         self.status = format!("Installing {name}. If a system prompt appears, approve it there.");
-        tasks::install_archive(&work, idx, path, archive.installs.clone());
+        if archive.kind == ogpm_manifest::Kind::Pkg {
+            tasks::install_pkg(&work, idx, path);
+        } else {
+            tasks::install_archive(&work, idx, path, archive.installs.clone());
+        }
     }
 
     fn open_download(&mut self, target: Target) {

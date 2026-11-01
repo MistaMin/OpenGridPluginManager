@@ -171,7 +171,8 @@ impl Plugin {
 
     /// The bundle archive for this machine: an installer that lists where its files go.
     pub fn archive(&self, m: Machine) -> Option<&Asset> {
-        self.installer(m).filter(|a| !a.installs.is_empty())
+        // A macOS pkg is run by the app too, so it counts even with no install list.
+        self.installer(m).filter(|a| !a.installs.is_empty() || (a.kind == Kind::Pkg && m.platform == Platform::MacOs))
     }
 
     pub fn release(&self) -> Option<&PluginRelease> {
@@ -530,7 +531,8 @@ mod tests {
         assert!((p.progress() - 0.25).abs() < 1e-6);
 
         p.download = Download::Verified { asset: "HybridEQ-Installer.pkg".into(), path: PathBuf::from("/d/x.pkg") };
-        assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Open installer".into(), action: ButtonAction::Open });
+        // The app runs a macOS pkg itself; it no longer hands the file to the user.
+        assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Install 1.6.13".into(), action: ButtonAction::Install });
         assert_eq!(p.progress(), 1.0);
 
         p.download = Download::Failed { asset: "HybridEQ-Installer.pkg".into(), reason: "checksum".into() };
@@ -608,6 +610,28 @@ mod tests {
         assert_eq!(p.action(machine_mac_arm()), none("Installing..."));
         p.install = InstallState::Failed("admin cancelled".into());
         assert_eq!(p.action(machine_mac_arm()).action, ButtonAction::Install, "a failed install can be retried");
+    }
+
+    fn pkg_release() -> PluginRelease {
+        let json = r#"{"schema": 2, "plugin": "Demo", "version": "1.1", "highlights": [],
+          "archives": [{"os": "macos", "arch": ["universal"], "min_os": "11.0", "name": "Demo-1.1-macos.pkg",
+            "size": 10, "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "installs": []}]}"#;
+        let manifest = ogpm_manifest::parse_any(json).unwrap();
+        let raw = RawRelease {
+            tag: "v1.1".into(),
+            assets: vec![ogpm_manifest::RawAsset { name: "Demo-1.1-macos.pkg".into(), url: "u".into(), size: 10, digest: None }],
+            ..Default::default()
+        };
+        resolve("x/y", &raw, Some(&manifest)).unwrap()
+    }
+
+    #[test]
+    fn a_verified_macos_pkg_is_run_by_the_app_not_just_opened() {
+        let mut p = checked(Some("1.0"), pkg_release());
+        assert!(p.archive(machine_mac_arm()).is_some());
+        p.download = Download::Verified { asset: "Demo-1.1-macos.pkg".into(), path: PathBuf::from("/d/Demo-1.1-macos.pkg") };
+        assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Install 1.1".into(), action: ButtonAction::Install });
     }
 
     #[test]
