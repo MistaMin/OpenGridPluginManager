@@ -1,7 +1,10 @@
 //! `ogpm`: checks the OpenGrid plugin catalogue against this machine.
 //!
-//! ogpm check [--catalog FILE] [--cache DIR]      installed versus latest public release
-//! ogpm show REPO [--catalog FILE] [--cache DIR]  one plugin: highlights, installers, changes since installed
+//! ogpm check [--catalog FILE] [--cache DIR] [--index URL]      installed versus latest release
+//! ogpm show REPO [--catalog FILE] [--cache DIR] [--index URL]  one plugin: highlights, installers, changes since installed
+//!
+//! Releases come from the static index at https://opengrid.studio/ogpm. `--index URL` or the
+//! OGPM_INDEX variable points at another index; `--index github` reads GitHub's releases instead.
 
 use ogpm_manifest::{changes_since, resolve, status, Arch, Platform, PluginRelease, Status};
 use ogpm_scan::{installation, Installation, Roots};
@@ -11,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USER_AGENT: &str = concat!("OpenGridPluginManager/", env!("CARGO_PKG_VERSION"));
+const DEFAULT_INDEX: &str = "https://opengrid.studio/ogpm";
 
 #[derive(Deserialize)]
 struct Catalog {
@@ -30,6 +34,8 @@ struct Options {
     target: Option<String>,
     catalog: PathBuf,
     cache: PathBuf,
+    /// Base address of the static index. None means GitHub.
+    index: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -62,17 +68,28 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
     let mut target = None;
     let mut catalog = PathBuf::from("catalog.json");
     let mut cache = ogpm_updater::default_cache_dir();
+    let mut index = index_from(std::env::var("OGPM_INDEX").ok().as_deref());
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--catalog" => catalog = PathBuf::from(it.next().ok_or("--catalog needs a file")?),
             "--cache" => cache = PathBuf::from(it.next().ok_or("--cache needs a folder")?),
+            "--index" => index = index_from(Some(&it.next().ok_or("--index needs a URL or github")?)),
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             word if command.is_none() => command = Some(word.to_string()),
             word => target = Some(word.to_string()),
         }
     }
-    Ok(Options { command: command.unwrap_or_else(|| "check".to_string()), target, catalog, cache })
+    Ok(Options { command: command.unwrap_or_else(|| "check".to_string()), target, catalog, cache, index })
+}
+
+/// The index to read: the given value, the site when nothing is given, or None for "github".
+fn index_from(value: Option<&str>) -> Option<String> {
+    match value {
+        Some("github") => None,
+        Some(v) if !v.is_empty() => Some(v.to_string()),
+        _ => Some(DEFAULT_INDEX.to_string()),
+    }
 }
 
 fn this_platform() -> Platform {
@@ -108,7 +125,12 @@ fn client(opts: &Options) -> Client {
 }
 
 /// Latest release with its manifest and any missing digests filled in.
-fn latest(client: &Client, repo: &str) -> Result<PluginRelease, String> {
+fn latest(client: &Client, repo: &str, index: Option<&str>) -> Result<PluginRelease, String> {
+    if let Some(base) = index {
+        let list = ogpm_updater::index::releases(client, base, repo).map_err(|e| e.to_string())?;
+        let (raw, manifest) = list.into_iter().next().ok_or("the index lists no releases for this plugin")?;
+        return resolve(repo, &raw, Some(&manifest)).map_err(|e| e.to_string());
+    }
     let mut raw = client.latest(repo).map_err(|e| e.to_string())?;
     let manifest = client.manifest(&raw).map_err(|e| e.to_string())?;
     client.fill_digests(&mut raw).map_err(|e| e.to_string())?;
@@ -125,7 +147,7 @@ fn run_check(opts: &Options) -> Result<(), String> {
         let installed = installation(&roots, &entry.name, &bundle);
         println!("{}  ({})", entry.name, entry.repo);
         println!("  installed  {}", describe_installed(&installed));
-        match latest(&client, &entry.repo) {
+        match latest(&client, &entry.repo, opts.index.as_deref()) {
             Ok(rel) => {
                 let st = status(installed.version().as_ref(), Some(&rel.version));
                 println!("  latest     {}  published {}", rel.version, rel.published_at.as_deref().unwrap_or("unknown"));
@@ -154,7 +176,7 @@ fn run_show(opts: &Options, repo: &str) -> Result<(), String> {
     let bundle = entry.and_then(|e| e.bundle).unwrap_or_else(|| name.clone());
     let installed = installation(&Roots::system(), &name, &bundle);
 
-    let rel = latest(&client, repo)?;
+    let rel = latest(&client, repo, opts.index.as_deref())?;
     println!("{}  ({})", name, repo);
     println!("  installed  {}", describe_installed(&installed));
     println!("  latest     {}  published {}", rel.version, rel.published_at.as_deref().unwrap_or("unknown"));
@@ -167,11 +189,23 @@ fn run_show(opts: &Options, repo: &str) -> Result<(), String> {
     }
     print_highlights(&rel);
     if let Some(installed_v) = installed.version() {
-        let releases = client.releases(repo, 30).map_err(|e| e.to_string())?;
         let mut parsed = Vec::new();
-        for raw in &releases {
-            if let Ok(r) = resolve(repo, raw, None) {
-                parsed.push(r);
+        match opts.index.as_deref() {
+            Some(base) => {
+                let list = ogpm_updater::index::releases(&client, base, repo).map_err(|e| e.to_string())?;
+                for (raw, manifest) in &list {
+                    if let Ok(r) = resolve(repo, raw, Some(manifest)) {
+                        parsed.push(r);
+                    }
+                }
+            }
+            None => {
+                let releases = client.releases(repo, 30).map_err(|e| e.to_string())?;
+                for raw in &releases {
+                    if let Ok(r) = resolve(repo, raw, None) {
+                        parsed.push(r);
+                    }
+                }
             }
         }
         let newer = changes_since(&parsed, &installed_v);

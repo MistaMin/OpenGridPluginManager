@@ -65,6 +65,10 @@ pub struct ArchiveEntry {
     pub os: String,
     pub arch: Vec<String>,
     pub min_os: String,
+    /// `modern` or `legacy`: which operating system lane the archive was built for. Optional;
+    /// older manifests leave it out.
+    #[serde(default)]
+    pub build_class: Option<String>,
     pub name: String,
     pub size: u64,
     pub sha256: String,
@@ -209,6 +213,19 @@ mod tests {
             other => panic!("expected schema 2, got {other:?}"),
         }
         assert!(matches!(parse_any(GOOD).expect("valid"), Manifest::V1(_)));
+    }
+
+    #[test]
+    fn build_class_is_optional_on_an_archive() {
+        let with = BUNDLES.replace("\"min_os\": \"11.0\",", "\"min_os\": \"11.0\", \"build_class\": \"modern\",");
+        match parse_any(&with).expect("valid") {
+            Manifest::V2(m) => assert_eq!(m.archives[0].build_class.as_deref(), Some("modern")),
+            other => panic!("expected schema 2, got {other:?}"),
+        }
+        match parse_any(BUNDLES).expect("valid") {
+            Manifest::V2(m) => assert_eq!(m.archives[0].build_class, None),
+            other => panic!("expected schema 2, got {other:?}"),
+        }
     }
 
     #[test]
