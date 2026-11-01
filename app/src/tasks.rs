@@ -48,7 +48,18 @@ pub fn install_archive(work: &Work, idx: usize, archive: PathBuf, installs: Vec<
 
 fn run_install(work: &Work, archive: &Path, installs: &[InstallEntry]) -> Result<(), String> {
     let folder = archive.parent().ok_or("the archive has no folder")?;
-    let staging = folder.join("staged");
+    // A new folder for every install. An earlier install on the real system root leaves a root-owned
+    // staging folder behind, which this process may not clear, so reusing one name fails with
+    // "Permission denied". Old ones are cleared when possible and left alone when not.
+    if let Ok(entries) = std::fs::read_dir(folder) {
+        for e in entries.flatten() {
+            if e.file_name().to_string_lossy().starts_with("staged") {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let staging = folder.join(format!("staged-{stamp}"));
     install::extract(archive, &staging)?;
     let tops = install::top_level(&staging)?;
     let copies = install::plan(&staging, installs, &work.install_root)?;

@@ -155,6 +155,9 @@ pub fn mac_script(staging: &Path, copies: &[Copy], roots: &[String], root: &Path
         s.push_str(&format!("ditto {} {}\n", sh_quote(&from.to_string_lossy()), sh_quote(&to.to_string_lossy())));
     }
     if system {
+        // The staged files are root-owned now, so only root can clear them. Leaving them would make
+        // the next install of this release fail with "Permission denied".
+        s.push_str(&format!("rm -rf {}\n", sh_quote(&staging.to_string_lossy())));
         s.push_str("/usr/bin/killall -9 AudioComponentRegistrar 2>/dev/null || true\n");
     }
     s
@@ -320,6 +323,9 @@ mod tests {
         assert!(mac_script(staged, &copies, &["Library".into()], Path::new("/"), true).contains("chown -R root:wheel '/stage/Library'"));
         assert!(!s.contains("killall"));
         assert!(mac_script(staged, &copies, &["Library".into()], Path::new("/"), true).contains("AudioComponentRegistrar"));
+        // The real run clears its own root-owned staging folder; a test root leaves it for the caller.
+        assert!(mac_script(staged, &copies, &["Library".into()], Path::new("/"), true).contains("rm -rf '/stage'\n"));
+        assert!(!s.contains("rm -rf '/stage'"));
     }
 
     #[test]

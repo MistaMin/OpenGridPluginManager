@@ -37,6 +37,7 @@ pub mod id {
     pub const BAR: u32 = 6;
     pub const UPDATE_ALL: u32 = 7;
     pub const REMOVE_ALL: u32 = 8;
+    pub const REMOVE_ONE: u32 = 9;
     /// Text accessors: the detail panel, the status line and the manager line.
     pub const DETAIL: u32 = 20;
     pub const STATUS: u32 = 21;
@@ -61,6 +62,7 @@ pub mod layout {
     pub const REMOVE_ALL: Rect = Rect { x: 620.0, y: ROW1_Y, w: 176.0, h: BUTTON_H };
     pub const QUIT: Rect = Rect { x: 808.0, y: ROW1_Y, w: 128.0, h: BUTTON_H };
     pub const MANAGER: Rect = Rect { x: 24.0, y: ROW2_Y, w: 380.0, h: BUTTON_H };
+    pub const REMOVE_ONE: Rect = Rect { x: 412.0, y: ROW2_Y, w: 196.0, h: BUTTON_H };
     pub const STATUS_Y: f32 = 712.0;
     /// Each plugin takes one plugin row and two build rows (modern, legacy).
     pub const PLUGIN_ROW: f32 = 30.0;
@@ -113,6 +115,8 @@ pub struct GuiApp {
     bulk_current: Option<usize>,
     /// Remove all asks twice: the first press arms it, the second runs it.
     remove_armed: bool,
+    /// Remove selected asks twice too. This holds the plugin the first press armed.
+    remove_one_armed: Option<usize>,
     removing: bool,
 }
 
@@ -160,6 +164,7 @@ fn build_buttons() -> Vec<Button> {
         b(id::ACTION, layout::ACTION, "Checking...", Color(0xff2f6fc4)),
         b(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", Color(0xff2f8a4e)),
         b(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", Color(0xffb8413a)),
+        b(id::REMOVE_ONE, layout::REMOVE_ONE, "Remove selected", Color(0xffb8413a)),
         b(id::QUIT, layout::QUIT, "Quit", Color(0xff5a5a5a)),
         b(id::MANAGER, layout::MANAGER, "Checking...", Color(0xff2f6fc4)),
     ]
@@ -232,6 +237,7 @@ impl GuiApp {
             bulk: VecDeque::new(),
             bulk_current: None,
             remove_armed: false,
+            remove_one_armed: None,
             removing: false,
         }
     }
@@ -380,6 +386,21 @@ impl GuiApp {
             "Remove all".into()
         };
         self.set_label(id::REMOVE_ALL, remove_label);
+
+        let selected_installed = self.selected_plugin().is_some_and(|p| !p.bundle_paths().is_empty());
+        let remove_one_label = if self.removing {
+            "Removing...".into()
+        } else if !selected_installed {
+            "Not installed".into()
+        } else if self.remove_one_armed == Some(self.selected) {
+            "Confirm remove".into()
+        } else {
+            "Remove selected".into()
+        };
+        self.set_label(id::REMOVE_ONE, remove_one_label);
+        if let Some(b) = self.buttons.iter_mut().find(|b| b.id == id::REMOVE_ONE) {
+            b.colour = if selected_installed { Color(0xffb8413a) } else { Color(0xff5a5a5a) };
+        }
     }
 
     /// Plugins with an update or install that Update all can do now.
@@ -452,7 +473,7 @@ impl GuiApp {
                 self.removing = false;
                 match result {
                     Ok(()) => {
-                        self.status = "Removed the OpenGrid plugins. Checking the system again...".into();
+                        self.status = "Removed. Checking the system again...".into();
                         self.check_all();
                     }
                     Err(e) => self.status = format!("Removal failed: {e}"),
@@ -573,6 +594,7 @@ impl GuiApp {
                 }
             }
             id::REMOVE_ALL => self.remove_all(),
+            id::REMOVE_ONE => self.remove_selected(),
             id::MANAGER => {
                 let plan = self.manager.action(self.machine);
                 let release = self.manager.release().cloned();
@@ -634,6 +656,42 @@ impl GuiApp {
         };
         self.removing = true;
         self.status = format!("Removing {} plugin folder(s). Approve the system prompt.", paths.len());
+        tasks::remove_bundles(&work, paths);
+    }
+
+    /// Remove selected: the first press arms it and names the plugin, the second removes that
+    /// plugin's bundle folders from the system folders, after the administrator prompt.
+    fn remove_selected(&mut self) {
+        if self.removing {
+            return;
+        }
+        let machine = self.machine;
+        let Some(p) = self.selected_plugin() else { return };
+        let name = p.name.clone();
+        let paths = p.bundle_paths();
+        let reinstallable = p.installer(machine).is_some();
+        if paths.is_empty() {
+            self.remove_one_armed = None;
+            self.status = format!("{name} is not installed.");
+            return;
+        }
+        if self.remove_one_armed != Some(self.selected) {
+            self.remove_one_armed = Some(self.selected);
+            let warning = if reinstallable { String::new() } else { " It has no published installer for this system, so it cannot be reinstalled from here.".into() };
+            self.status = format!("Press Remove selected again to delete {} {name} folder(s) from the system folders.{warning}", paths.len());
+            return;
+        }
+        self.remove_one_armed = None;
+        if self.dry_run {
+            self.status = format!("(dry run) would remove {} folder(s): {}", paths.len(), paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+            return;
+        }
+        let Some(work) = self.work.clone() else {
+            self.status = "Demo data: removal is off in this mode.".into();
+            return;
+        };
+        self.removing = true;
+        self.status = format!("Removing {name} ({} folder(s)). Approve the system prompt.", paths.len());
         tasks::remove_bundles(&work, paths);
     }
 
@@ -835,6 +893,7 @@ impl App for GuiApp {
                     Row::Plugin(i) | Row::Build { plugin: i, .. } => i,
                 };
                 self.selected = idx;
+                self.remove_one_armed = None;
                 self.refresh();
                 return true;
             }
@@ -849,6 +908,9 @@ impl App for GuiApp {
             if let Some(button) = self.button_at(x, y) {
                 if button != id::REMOVE_ALL {
                     self.remove_armed = false;
+                }
+                if button != id::REMOVE_ONE {
+                    self.remove_one_armed = None;
                 }
                 self.press(button);
                 return true;

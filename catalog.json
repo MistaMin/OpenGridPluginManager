@@ -28,7 +28,12 @@
     {
       "repo": "MistaMin/HarmonicCompressor",
       "name": "Harmonic Compressor",
-      "bundle": "HarmonicCompressor"
+      "bundle": "Harmonic Compressor"
+    },
+    {
+      "repo": "MistaMin/DualSone",
+      "name": "DualSone",
+      "bundle": "DualSone"
     },
     {
       "repo": "MistaMin/ArcVu",
