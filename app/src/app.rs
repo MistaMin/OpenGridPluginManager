@@ -6,7 +6,7 @@ use crate::handoff::{self, Command};
 use crate::model::{ButtonAction, CatalogEntry, Download, InstallState, Latest, Machine, Manager, Plugin};
 use crate::tasks::{self, Msg, Target, Work};
 use goodlookindri::color::Color;
-use goodlookindri::scene::{Point, Rect, Scene};
+use goodlookindri::scene::{Cmd, Point, Rect, Scene};
 use goodlookindri_shell::text;
 use goodlookindri_shell::ui::{Kind, Ui, Widget};
 use goodlookindri_shell::{App, Config, Event};
@@ -221,6 +221,11 @@ impl GuiApp {
     }
 
     fn blank(plugins: Vec<Plugin>, manager: Manager, work: Option<Work>, rx: Receiver<Msg>, dry_run: bool, status: String) -> GuiApp {
+        // The machine the background work targets is the machine the buttons and details describe.
+        // `live` passes `Machine::current()` into the work, and the flow tests pass a fixed machine;
+        // taking it from the work keeps the two from disagreeing (a Windows host running a macOS
+        // scenario must not label every button "No installer for this system").
+        let machine = work.as_ref().map(|w| w.machine).unwrap_or_else(Machine::current);
         GuiApp {
             ui: build_ui(),
             buttons: build_buttons(),
@@ -229,7 +234,7 @@ impl GuiApp {
             manager,
             selected: 0,
             status,
-            machine: Machine::current(),
+            machine,
             rx,
             work,
             dry_run,

@@ -137,27 +137,33 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
+/// A path rendered for a POSIX shell script: always forward slashes. The script only ever runs on
+/// macOS, but it is composed wherever the tests run, and on Windows `Path::join` inserts `\`.
+fn sh_path(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
 /// The macOS install script. `system` is true for the real system root: the staged files become
 /// root-owned, and the audio unit registrar restarts so hosts see the new unit. Test roots pass false.
 pub fn mac_script(staging: &Path, copies: &[Copy], roots: &[String], root: &Path, system: bool) -> String {
     let mut s = String::from("#!/bin/sh\nset -e\n");
     for c in copies {
-        s.push_str(&format!("rm -rf {}\n", sh_quote(&c.dest.to_string_lossy())));
+        s.push_str(&format!("rm -rf {}\n", sh_quote(&sh_path(&c.dest))));
     }
     for top in roots {
         let from = staging.join(top);
         let to = root.join(top);
         // ditto keeps the owner and mode it finds, so on the system root the staged files become root-owned first.
         if system {
-            s.push_str(&format!("chown -R root:wheel {}\n", sh_quote(&from.to_string_lossy())));
+            s.push_str(&format!("chown -R root:wheel {}\n", sh_quote(&sh_path(&from))));
         }
-        s.push_str(&format!("mkdir -p {}\n", sh_quote(&to.to_string_lossy())));
-        s.push_str(&format!("ditto {} {}\n", sh_quote(&from.to_string_lossy()), sh_quote(&to.to_string_lossy())));
+        s.push_str(&format!("mkdir -p {}\n", sh_quote(&sh_path(&to))));
+        s.push_str(&format!("ditto {} {}\n", sh_quote(&sh_path(&from)), sh_quote(&sh_path(&to))));
     }
     if system {
         // The staged files are root-owned now, so only root can clear them. Leaving them would make
         // the next install of this release fail with "Permission denied".
-        s.push_str(&format!("rm -rf {}\n", sh_quote(&staging.to_string_lossy())));
+        s.push_str(&format!("rm -rf {}\n", sh_quote(&sh_path(staging))));
         s.push_str("/usr/bin/killall -9 AudioComponentRegistrar 2>/dev/null || true\n");
     }
     s

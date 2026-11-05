@@ -49,9 +49,11 @@ fn system_dirs() -> Vec<(Format, PathBuf)> {
         (Format::Lv2, common.join("LV2")),
         (Format::Aax, common.join("Avid").join("Audio").join("Plug-Ins")),
     ];
-    // The CLAP specification also names a per-user folder.
+    // The VST3 and CLAP specifications also name per-user folders under %LOCALAPPDATA%.
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        dirs.push((Format::Clap, PathBuf::from(local).join("Programs").join("Common").join("CLAP")));
+        let common = PathBuf::from(local).join("Programs").join("Common");
+        dirs.push((Format::Vst3, common.join("VST3")));
+        dirs.push((Format::Clap, common.join("CLAP")));
     }
     dirs
 }
