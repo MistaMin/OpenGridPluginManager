@@ -118,6 +118,9 @@ pub struct GuiApp {
     /// Remove selected asks twice too. This holds the plugin the first press armed.
     remove_one_armed: Option<usize>,
     removing: bool,
+    /// Current display scale and offset for scale-to-fit layouts.
+    view_scale: f32,
+    view_offset: (f32, f32),
 }
 
 /// Options that come from the command line and the environment.
@@ -144,8 +147,66 @@ impl Options {
     }
 }
 
+#[cfg(windows)]
+fn initial_window_size(base_w: u32, base_h: u32) -> (u32, u32) {
+    #[repr(C)]
+    struct RECT { left: i32, top: i32, right: i32, bottom: i32 }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetProcessDPIAware() -> i32;
+        fn GetDC(h: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn ReleaseDC(h: *mut std::ffi::c_void, dc: *mut std::ffi::c_void) -> i32;
+        fn SystemParametersInfoW(action: u32, param: u32, ptr: *mut RECT, winini: u32) -> i32;
+    }
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn GetDeviceCaps(dc: *mut std::ffi::c_void, index: i32) -> i32;
+    }
+    const SPI_GETWORKAREA: u32 = 0x0030;
+    const LOGPIXELSX: i32 = 88;
+
+    unsafe {
+        SetProcessDPIAware();
+        let dc = GetDC(std::ptr::null_mut());
+        let dpi = if dc.is_null() { 96 } else { GetDeviceCaps(dc, LOGPIXELSX) };
+        if !dc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), dc);
+        }
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+
+        let mut work_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work_rect, 0) != 0 {
+            let work_w = (work_rect.right - work_rect.left).max(1) as f32;
+            let work_h = (work_rect.bottom - work_rect.top).max(1) as f32;
+
+            let max_client_w = (work_w - 40.0).max(320.0);
+            let max_client_h = (work_h - 70.0).max(240.0);
+
+            let max_logical_w = max_client_w / scale;
+            let max_logical_h = max_client_h / scale;
+
+            let fit_scale = (max_logical_w / base_w as f32)
+                .min(max_logical_h / base_h as f32)
+                .min(1.0);
+
+            if fit_scale < 1.0 {
+                let w = (base_w as f32 * fit_scale).round() as u32;
+                let h = (base_h as f32 * fit_scale).round() as u32;
+                return (w.max(400), h.max(300));
+            }
+        }
+    }
+    (base_w, base_h)
+}
+
+#[cfg(not(windows))]
+fn initial_window_size(base_w: u32, base_h: u32) -> (u32, u32) {
+    (base_w, base_h)
+}
+
 pub fn config(smoke_ms: Option<u64>) -> Config {
-    Config { title: "OpenGrid Plugin Manager".into(), width: WIDTH, height: HEIGHT, smoke_ms }
+    let (width, height) = initial_window_size(WIDTH, HEIGHT);
+    Config { title: "OpenGrid Plugin Manager".into(), width, height, smoke_ms }
 }
 
 /// A button the window draws itself, so its label uses the window's 18 px text.
@@ -244,6 +305,8 @@ impl GuiApp {
             remove_armed: false,
             remove_one_armed: None,
             removing: false,
+            view_scale: 1.0,
+            view_offset: (0.0, 0.0),
         }
     }
 
@@ -869,18 +932,75 @@ fn paint_logo(scene: &mut Scene, at: Point, size: f32) {
     scene.fill_ellipse_solid(Scene::ellipse_at(p(32.0, 32.0), 3.0 * s), blue);
 }
 
-/// The background: a plain dark grey window with two flat panels, in the style of a
-/// utility app. No glow, grid or scanlines.
-fn paint_background(scene: &mut Scene, width: f32, height: f32) {
-    scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff333333), Color(0xff333333), true);
+fn scale_cmd(cmd: Cmd, s: f32, dx: f32, dy: f32) -> Cmd {
+    let p = |pt: Point| Point::new(dx + pt.x * s, dy + pt.y * s);
+    let r = |rect: Rect| Rect::new(dx + rect.x * s, dy + rect.y * s, rect.w * s, rect.h * s);
+    match cmd {
+        Cmd::FillEllipse { rect, top, bottom, diagonal } => Cmd::FillEllipse { rect: r(rect), top, bottom, diagonal },
+        Cmd::StrokeEllipse { rect, color, width } => Cmd::StrokeEllipse { rect: r(rect), color, width: width * s },
+        Cmd::FillRoundRect { rect, radius, top, bottom, vertical } => Cmd::FillRoundRect { rect: r(rect), radius: radius * s, top, bottom, vertical },
+        Cmd::StrokeRoundRect { rect, radius, color, width } => Cmd::StrokeRoundRect { rect: r(rect), radius: radius * s, color, width: width * s },
+        Cmd::FillRect { rect, top, bottom, vertical } => Cmd::FillRect { rect: r(rect), top, bottom, vertical },
+        Cmd::Line { a, b, color, width } => Cmd::Line { a: p(a), b: p(b), color, width: width * s },
+        Cmd::FillPoly { pts, top, bottom, diagonal } => Cmd::FillPoly { pts: pts.into_iter().map(p).collect(), top, bottom, diagonal },
+        Cmd::StrokePoly { pts, color, width, closed } => Cmd::StrokePoly { pts: pts.into_iter().map(p).collect(), color, width: width * s, closed },
+        Cmd::StrokeArc { center, radius, from, to, color, width } => Cmd::StrokeArc { center: p(center), radius: radius * s, from, to, color, width: width * s },
+        Cmd::Text { at, text, color, size, center } => Cmd::Text { at: p(at), text, color, size: size * s, center },
+        Cmd::ClipRound { rect, radius } => Cmd::ClipRound { rect: r(rect), radius: radius * s },
+        Cmd::PopClip => Cmd::PopClip,
+    }
+}
+
+/// The background panels in base layout coordinates.
+fn paint_background(scene: &mut Scene) {
     for r in [layout::LIST, layout::DETAIL] {
         scene.fill_round(r, 4.0, Color(0xff121212), Color(0xff121212), true);
         scene.stroke_round(r, 4.0, Color(0xff3a3a3a), 1.0);
     }
 }
 
+impl GuiApp {
+    fn paint_content(&mut self, scene: &mut Scene) {
+        paint_background(scene);
+        paint_logo(scene, Point::new(28.0, 8.0), 34.0);
+        scene.text(Point::new(74.0, 40.0), "OpenGrid Plugin Manager", INK, 24.0, false);
+        scene.text(Point::new(28.0, 84.0), text::ellipsize(&self.manager.status_line(), TEXT, WIDTH as f32 - 56.0), MUTED, TEXT, false);
+        self.paint_tree(scene);
+        self.paint_detail(scene);
+        self.ui.paint(scene);
+        for b in &self.buttons {
+            paint_button(scene, b, self.hover == Some(b.id));
+        }
+        let status = text::ellipsize(&self.status, TEXT, WIDTH as f32 - 48.0);
+        scene.text(Point::new(24.0, layout::STATUS_Y), status, INK, TEXT, false);
+    }
+}
+
 impl App for GuiApp {
     fn event(&mut self, e: Event) -> bool {
+        let e = match e {
+            Event::MouseMove { x, y } => {
+                let x = (x - self.view_offset.0) / self.view_scale;
+                let y = (y - self.view_offset.1) / self.view_scale;
+                Event::MouseMove { x, y }
+            }
+            Event::MouseDown { x, y } => {
+                let x = (x - self.view_offset.0) / self.view_scale;
+                let y = (y - self.view_offset.1) / self.view_scale;
+                Event::MouseDown { x, y }
+            }
+            Event::MouseUp { x, y } => {
+                let x = (x - self.view_offset.0) / self.view_scale;
+                let y = (y - self.view_offset.1) / self.view_scale;
+                Event::MouseUp { x, y }
+            }
+            Event::MouseWheel { x, y, dy } => {
+                let x = (x - self.view_offset.0) / self.view_scale;
+                let y = (y - self.view_offset.1) / self.view_scale;
+                Event::MouseWheel { x, y, dy }
+            }
+            other => other,
+        };
         if let Event::Tick { .. } = e {
             let mut changed = false;
             while let Ok(msg) = self.rx.try_recv() {
@@ -934,17 +1054,24 @@ impl App for GuiApp {
     }
 
     fn paint(&mut self, scene: &mut Scene, width: f32, height: f32) {
-        paint_background(scene, width, height);
-        paint_logo(scene, Point::new(28.0, 8.0), 34.0);
-        scene.text(Point::new(74.0, 40.0), "OpenGrid Plugin Manager", INK, 24.0, false);
-        scene.text(Point::new(28.0, 84.0), text::ellipsize(&self.manager.status_line(), TEXT, width - 56.0), MUTED, TEXT, false);
-        self.paint_tree(scene);
-        self.paint_detail(scene);
-        self.ui.paint(scene);
-        for b in &self.buttons {
-            paint_button(scene, b, self.hover == Some(b.id));
+        let sx = width / WIDTH as f32;
+        let sy = height / HEIGHT as f32;
+        let s = sx.min(sy);
+        let dx = ((width - WIDTH as f32 * s) / 2.0).max(0.0);
+        let dy = ((height - HEIGHT as f32 * s) / 2.0).max(0.0);
+        self.view_scale = s;
+        self.view_offset = (dx, dy);
+
+        scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff333333), Color(0xff333333), true);
+
+        if (s - 1.0).abs() < 1e-4 && dx == 0.0 && dy == 0.0 {
+            self.paint_content(scene);
+        } else {
+            let mut base_scene = Scene::new();
+            self.paint_content(&mut base_scene);
+            for cmd in base_scene.cmds {
+                scene.cmds.push(scale_cmd(cmd, s, dx, dy));
+            }
         }
-        let status = text::ellipsize(&self.status, TEXT, width - 48.0);
-        scene.text(Point::new(24.0, layout::STATUS_Y), status, INK, TEXT, false);
     }
 }
