@@ -311,6 +311,71 @@ fn pump_to_verified(app: &mut GuiApp) {
     pump_until(app, "the archive download", |a| matches!(a.plugins()[0].download, ogpm_app::model::Download::Verified { .. }));
 }
 
+/// The same flow on Windows: the generated script is PowerShell, and the archive's
+/// "Common Files" tree is copied into the install root.
+#[cfg(windows)]
+#[test]
+fn a_verified_archive_installs_into_the_install_root_and_reports_it_windows() {
+    const WIN: Machine = Machine { platform: Platform::Windows, cpu: Arch::X64, os: [10, 0, 0] };
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("Common Files/VST3/Demo.vst3/Contents/x86_64-win/Demo.vst3", "binary 1.1"),
+            ("Common Files/Demo/Licenses/LICENSE.txt", "MIT"),
+        ] {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    let zip_bytes = buf;
+    let zip_name = "Demo-1.1-windows-bundles.zip";
+    let base = serve(vec![(format!("/dl/{zip_name}"), zip_bytes.clone())]);
+    let manifest_json = format!(
+        r#"{{"schema": 2, "plugin": "Demo", "version": "1.1", "highlights": ["Bundles"],
+          "archives": [{{"os": "windows", "arch": ["x64"], "min_os": "10.0", "name": "{zip_name}",
+            "size": {}, "sha256": "{}",
+            "installs": [{{"format": "vst3", "path": "Common Files/VST3/Demo.vst3"}}]}}]}}"#,
+        zip_bytes.len(),
+        hex(&Sha256::digest(&zip_bytes))
+    );
+    let manifest = ogpm_manifest::parse_any(&manifest_json).unwrap();
+    let raw = RawRelease {
+        tag: "v1.1".into(),
+        assets: vec![RawAsset { name: zip_name.into(), url: format!("{base}/dl/{zip_name}"), size: zip_bytes.len() as u64, digest: None }],
+        ..Default::default()
+    };
+    let release = resolve("MistaMin/Demo", &raw, Some(&manifest)).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let client = Client::new("ogpm-flows").with_api_base(base.clone()).with_cache(Cache::new(scratch.path()));
+    let (mut work, rx) = channel_work(Arc::new(client), Arc::new(Roots::new(vec![])), scratch.path().join("downloads"), WIN);
+    let install_root = scratch.path().join("system");
+    work.install_root = install_root.clone();
+    work.elevate = false;
+    let plugin = plugin_with(release, "1.0");
+    let mut app = GuiApp::with_work(vec![plugin], manager_for("x/y"), work, rx, false);
+
+    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    pump_to_verified(&mut app);
+    assert_eq!(app.button_label(id::ACTION).unwrap(), "Install 1.1");
+
+    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    assert_eq!(app.button_label(id::ACTION).unwrap(), "Installing...");
+    pump_until(&mut app, "the install", |a| !matches!(a.plugins()[0].install, ogpm_app::model::InstallState::Running));
+
+    assert!(app.status().starts_with("Installed Demo 1.1"), "{}", app.status());
+    assert_eq!(
+        std::fs::read_to_string(install_root.join("Common Files/VST3/Demo.vst3/Contents/x86_64-win/Demo.vst3")).unwrap(),
+        "binary 1.1"
+    );
+    assert!(install_root.join("Common Files/Demo/Licenses/LICENSE.txt").exists(), "resources come too");
+}
+
+// Runs the generated macOS shell script through /bin/sh, so it can only run where one exists.
+// The Windows host runs the PowerShell twin above instead.
+#[cfg(not(windows))]
 #[test]
 fn a_verified_archive_installs_into_the_install_root_and_reports_it() {
     let zip_bytes = demo_bundle_zip();
