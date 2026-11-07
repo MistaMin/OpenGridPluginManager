@@ -444,7 +444,7 @@ checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
 
 [[package]]
 name = "ogpm"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ogpm-manifest",
  "ogpm-scan",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "ogpm-app"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "goodlookindri",
  "goodlookindri-shell",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "ogpm-manifest"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -480,7 +480,7 @@ dependencies = [
 
 [[package]]
 name = "ogpm-scan"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ogpm-manifest",
  "plist",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "ogpm-updater"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ogpm-manifest",
  "serde",

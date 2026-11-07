@@ -118,6 +118,8 @@ pub struct GuiApp {
     /// Remove selected asks twice too. This holds the plugin the first press armed.
     remove_one_armed: Option<usize>,
     removing: bool,
+    /// When the plugins were last checked, for the periodic re-check.
+    last_check: std::time::Instant,
 }
 
 /// Options that come from the command line and the environment.
@@ -239,7 +241,22 @@ impl GuiApp {
             remove_armed: false,
             remove_one_armed: None,
             removing: false,
+            last_check: std::time::Instant::now(),
         }
+    }
+
+    /// Whether the site should be asked again: every half hour while the window is open, and not
+    /// while something is downloading, installing or being checked.
+    fn recheck_due(&self) -> bool {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+        let busy = self.removing
+            || self.bulk_current.is_some()
+            || !self.bulk.is_empty()
+            || matches!(self.manager.download, Download::Running { .. })
+            || self.plugins.iter().any(|p| {
+                matches!(p.latest, Latest::Checking) || matches!(p.download, Download::Running { .. }) || matches!(p.install, InstallState::Running)
+            });
+        self.work.as_ref().is_some_and(|w| w.index.is_some()) && !busy && self.last_check.elapsed() >= EVERY
     }
 
     /// Checks every plugin and the manager's own repository again.
@@ -250,6 +267,8 @@ impl GuiApp {
             tasks::check_plugin(&work, idx, &p.name, &p.repo, &p.bundle);
         }
         tasks::check_manager(&work, &self.manager.repo);
+        tasks::discover(&work);
+        self.last_check = std::time::Instant::now();
         self.status = format!("Checking {} plugins and the manager...", self.plugins.len());
         self.refresh();
     }
@@ -429,6 +448,25 @@ impl GuiApp {
                 let all_done = self.plugins.iter().all(|p| !matches!(p.latest, Latest::Checking | Latest::Unchecked));
                 if all_done && self.status.starts_with("Checking") {
                     self.status = "Checked all plugins.".into();
+                }
+            }
+            Msg::Discovered(list) => {
+                let Some(work) = self.work.clone() else { return };
+                let mut added = Vec::new();
+                for l in list {
+                    let known = self.plugins.iter().any(|p| p.repo.eq_ignore_ascii_case(&l.repo));
+                    if known || l.repo.eq_ignore_ascii_case(&self.manager.repo) {
+                        continue;
+                    }
+                    let mut plugin = Plugin::new(&CatalogEntry { repo: l.repo, name: l.name.clone(), bundle: Some(l.bundle) });
+                    plugin.latest = Latest::Checking;
+                    let idx = self.plugins.len();
+                    tasks::check_plugin(&work, idx, &plugin.name, &plugin.repo, &plugin.bundle);
+                    self.plugins.push(plugin);
+                    added.push(l.name);
+                }
+                if !added.is_empty() {
+                    self.status = format!("New on the site: {}.", added.join(", "));
                 }
             }
             Msg::ManagerChecked(result) => {
@@ -880,6 +918,10 @@ impl App for GuiApp {
             let mut changed = false;
             while let Ok(msg) = self.rx.try_recv() {
                 self.apply(msg);
+                changed = true;
+            }
+            if self.recheck_due() {
+                self.check_all();
                 changed = true;
             }
             if self.advance_bulk() {

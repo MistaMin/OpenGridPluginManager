@@ -23,6 +23,8 @@ pub enum Target {
 pub enum Msg {
     Checked { idx: usize, installed: Installation, latest: Result<(PluginRelease, Vec<PluginRelease>), String> },
     ManagerChecked(Result<PluginRelease, String>),
+    /// Plugins the site lists, read from its index.
+    Discovered(Vec<ogpm_updater::index::Listed>),
     Progress { target: Target, done: u64, total: u64 },
     Downloaded { target: Target, asset: String, result: Result<PathBuf, String> },
     Installed { idx: usize, result: Result<(), String> },
@@ -144,6 +146,17 @@ pub fn check_plugin(work: &Work, idx: usize, name: &str, repo: &str, bundle: &st
         let installed = installation(&work.roots, &name, &bundle);
         let latest = fetch(&work.client, &repo, work.index.as_deref());
         let _ = work.tx.send(Msg::Checked { idx, installed, latest });
+    });
+}
+
+/// Reads the site's index for plugins the built-in list does not have.
+pub fn discover(work: &Work) {
+    let Some(base) = work.index.clone() else { return };
+    let work = work.clone();
+    thread::spawn(move || {
+        if let Ok(list) = ogpm_updater::index::discover(&work.client, &base) {
+            let _ = work.tx.send(Msg::Discovered(list));
+        }
     });
 }
 
