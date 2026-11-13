@@ -41,7 +41,7 @@
       "bundle": "ArcVu"
     },
     {
-      "repo": "MistaMin/OpenGridder-Plugins",
+      "repo": "MistaMin/OpenGridder",
       "name": "OpenGridder",
       "bundle": "OpenGridder"
     }
