@@ -1,0 +1,121 @@
+   Compiling ogpm-updater v0.1.4 (/Volumes/Developer/OpenGrid/OpenGrid Plugin Manager/crates/updater)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
+     Running unittests src/main.rs (target/debug/deps/ogpm-a515f97ee7b84751)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/ogpm_app-4bec76396bf4550f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/deps/ogpm_gui-7ca493f89d80bb60)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/flows.rs (target/debug/deps/flows-badba7632b7185ff)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/zip_install.rs (target/debug/deps/zip_install-3c64a6611cbec055)
+
+running 3 tests
+SKIPPED: set OGPM_TEST_ZIP and OGPM_TEST_MANIFEST to run this check
+test a_release_zip_installs_every_path_its_manifest_lists ... ok
+test wrong_checksum_is_refused_and_nothing_is_kept ... ok
+test zip_verifies_and_installs_into_a_test_root ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+     Running unittests src/lib.rs (target/debug/deps/ogpm_manifest-82d3d04079c5c62e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/ogpm_scan-530f8d5bb98b3e5c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/scan.rs (target/debug/deps/scan-bd8e7b15faa04308)
+
+running 1 test
+HybridEQ: [("VST3", Some("1.6.16")), ("AU", Some("1.6.16")), ("CLAP", Some("1.6.16")), ("LV2", None), ("AAX", Some("1.6.16"))]
+OpenPreamp: [("VST3", Some("1.3.0")), ("AU", Some("1.3.0")), ("CLAP", Some("1.3.0")), ("LV2", None), ("AAX", Some("1.3.0"))]
+Blue Channel: [("VST3", Some("1.0.0")), ("VST3", Some("0.1.0")), ("AU", Some("1.0.0")), ("CLAP", Some("1.0.0")), ("LV2", None), ("AAX", Some("1.0.0"))]
+Tube Channel: [("VST3", Some("1.2.3")), ("AU", Some("1.2.3")), ("CLAP", Some("1.2.3")), ("LV2", None), ("AAX", Some("1.2.3"))]
+test this_machines_installed_plugins_read_their_versions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/ogpm_updater-5c2aedc90323fa73)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/live.rs (target/debug/deps/live-f7650329e1eeba86)
+
+running 3 tests
+MistaMin/HybridEQ: 1.6.16 (NotesParagraph, 1 highlights)
+test recent_releases_list_is_newest_first_without_drafts ... ok
+MistaMin/OpenPreamp: 1.3.0 (NotesParagraph, 1 highlights)
+MistaMin/BlueChannel: 1.0.0 (NotesParagraph, 1 highlights)
+MistaMin/TubeChannel: 1.2.3 (NotesParagraph, 1 highlights)
+test latest_release_of_each_catalogue_plugin_resolves_with_an_installer ... ok
+test a_real_asset_downloads_and_verifies_against_its_digest ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+     Running tests/live_index.rs (target/debug/deps/live_index-e9de0b63ff6cc3d7)
+
+running 1 test
+test the_live_site_lists_every_published_plugin ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+     Running tests/offline.rs (target/debug/deps/offline-804465e16eb56c64)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running tests/resolve.rs (target/debug/deps/resolve-c18f432d5a91ed34)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+   Doc-tests ogpm_app
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests ogpm_manifest
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests ogpm_scan
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests ogpm_updater
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

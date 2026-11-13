@@ -1,0 +1,27 @@
+== lipo
+Architectures in the fat file: dist/ogpm-gui are: x86_64 arm64 
+Architectures in the fat file: dist/ogpm are: x86_64 arm64 
+== min OS
+ogpm-gui x86_64:   version 10.6
+ogpm-gui arm64:     minos 11.0
+ogpm x86_64:   version 10.6
+ogpm arm64:     minos 11.0
+== post-10.6 imports in the x86_64 slices
+ogpm-gui: 0
+ogpm: 0
+== checksums
+ogpm-gui: OK
+ogpm: OK
+AppIcon.icns: OK
+OpenGrid-Plugin-Manager-0.1.5-macos.pkg: OK
+== pkg
+Package "OpenGrid-Plugin-Manager-0.1.5-macos.pkg":
+   Status: signed by a developer certificate issued by Apple for distribution
+   Signed with a trusted timestamp on: 2026-11-13 21:07:38 +0000
+== gatekeeper pkg
+dist/OpenGrid-Plugin-Manager-0.1.5-macos.pkg: rejected
+source=Unnotarized Developer ID
+origin=Developer ID Installer: Marcos Deida (ZQYU67JUBH)
+== package version
+version="1.0"
+version="0.1.5"
