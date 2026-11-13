@@ -3,7 +3,7 @@
 #   x86_64 slice: macOS 10.6.8 and later, built with the pinned Rust 1.74 nightly and std from source
 #                 (targets/x86_64-apple-darwin.json, targets/legacy-Cargo.lock)
 #   arm64 slice:  Apple silicon, macOS 11.0 and later (stable Rust)
-# Output: dist/ogpm-gui and dist/ogpm (universal), plus dist/SHA256SUMS.
+# Output: dist/ogpm-gui and dist/ogpm (universal), AppIcon.icns, plus dist/SHA256SUMS.
 # Run from the repository root. Needs: rustup toolchain nightly-2023-09-01 with rust-src,
 # the aarch64-apple-darwin target on stable, and Xcode command-line tools.
 set -euo pipefail
@@ -48,6 +48,7 @@ for b in ogpm-gui ogpm; do
     fi
   done
 done
-(cd "$DIST" && shasum -a 256 ogpm-gui ogpm > SHA256SUMS)
+"$ROOT/scripts/build_icon.sh" "$DIST/AppIcon.icns"
+(cd "$DIST" && shasum -a 256 ogpm-gui ogpm AppIcon.icns > SHA256SUMS)
 cat "$DIST/SHA256SUMS"
 echo "done: $DIST"
