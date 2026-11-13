@@ -66,7 +66,8 @@ target. Run the script from the repository root.
 `dist/AppIcon.icns`, signs it with the Developer ID Application certificate, builds and signs
 `dist/OpenGrid-Plugin-Manager-<version>-macos.pkg` with the Developer ID Installer certificate, and
 writes `dist/opengrid-manifest.json` (schema 2) plus a `SHA256SUMS` covering the installer. Pass
-`--skip-notarize` to stop after signing.
+`--skip-notarize` to stop after signing, and `--highlights notes.json` (a JSON array of short
+strings) so the update shows what's new.
 
 ## Try it
 

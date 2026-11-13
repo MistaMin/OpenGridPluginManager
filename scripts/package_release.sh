@@ -2,7 +2,9 @@
 # Packages the built manager as a signed (and, unless --skip-notarize, notarized) macOS installer
 # and writes the release folder the plugin manager's own update channel serves.
 #
-# Usage: scripts/package_release.sh [--skip-notarize]
+# Usage: scripts/package_release.sh [--skip-notarize] [--highlights FILE]
+#   --highlights FILE  a JSON array of short strings for the manifest's "highlights"; without it the
+#                      array is empty and the manager shows no "what's new" for this update.
 # Run scripts/build_universal.sh first; this reads dist/ogpm-gui, dist/AppIcon.icns and Cargo.toml.
 # Output: dist/OpenGrid-Plugin-Manager-<version>-macos.pkg, dist/opengrid-manifest.json,
 #         dist/release/MistaMin/OpenGridPluginManager/<version>/{opengrid-manifest.json,pkg}
@@ -12,7 +14,17 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIST="$ROOT/dist"
 NOTARIZE=1
-[ "${1:-}" = "--skip-notarize" ] && NOTARIZE=0
+HIGHLIGHTS="[]"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --skip-notarize) NOTARIZE=0 ;;
+    --highlights)
+      HIGHLIGHTS=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d,list) and all(isinstance(x,str) for x in d); print(json.dumps(d))' "$2")
+      shift ;;
+    *) echo "unknown argument: $1" >&2; exit 1 ;;
+  esac
+  shift
+done
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)
 APP_SIGN="Developer ID Application: Marcos Deida (ZQYU67JUBH)"
@@ -105,7 +117,7 @@ cat > "$DIST/opengrid-manifest.json" <<JSON
   "plugin": "$NAME",
   "version": "$VERSION",
   "released": "$(date +%Y-%m-%d)",
-  "highlights": [],
+  "highlights": $HIGHLIGHTS,
   "archives": [
     {
       "os": "macos",
