@@ -423,3 +423,21 @@ fn a_dry_run_describes_the_install_and_changes_nothing() {
     assert!(app.status().starts_with("(dry run) would install 1 bundle(s)"), "{}", app.status());
     assert!(!install_root.exists(), "nothing was written to the install root");
 }
+
+/// The catalogue has more plugins than the list shows at once, so the wheel has to reach the last
+/// one. Without the scroll the extra plugins exist in the data and are invisible in the window.
+#[test]
+fn the_list_scrolls_to_reach_the_last_catalogue_plugin() {
+    let mut app = GuiApp::demo(catalog(), manager_for("MistaMin/OpenGridPluginManager"), true);
+    let names: Vec<String> = app.plugins().iter().map(|p| p.name.clone()).collect();
+    assert_eq!(names.len(), 9, "{names:?}");
+    let last = names.last().unwrap().clone();
+
+    for _ in 0..6 {
+        app.event(Event::MouseWheel { x: layout::LIST.x + 60.0, y: 300.0, dy: -50.0 });
+    }
+    // The tree is clamped at the bottom, so the last plugin's row sits just above the list's edge.
+    click(&mut app, layout::LIST.x + 60.0, layout::LIST.y + layout::LIST.h - 20.0);
+    let detail = app.text(id::DETAIL).unwrap();
+    assert!(detail.starts_with(&last), "expected {last}, got {detail}");
+}

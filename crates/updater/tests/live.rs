@@ -42,7 +42,13 @@ fn a_real_asset_downloads_and_verifies_against_its_digest() {
     let dir = tempfile::tempdir().unwrap();
     let client = client(dir.path());
     let raw = client.latest("MistaMin/HybridEQ").unwrap();
-    let asset = raw.assets.iter().find(|a| a.name == "HybridEQ-1.6.13-linux-aarch64.sha256").expect("small asset");
+    // Any digested asset proves the path; the smallest keeps the test quick and survives releases.
+    let asset = raw
+        .assets
+        .iter()
+        .filter(|a| a.digest.is_some())
+        .min_by_key(|a| a.size)
+        .expect("a digested asset on the latest release");
     let digest = asset.digest.clone().expect("the service digests every asset").trim_start_matches("sha256:").to_string();
     let dest = dir.path().join("out").join(&asset.name);
     let bytes = client.download(&asset.url, &dest, &digest).unwrap();
