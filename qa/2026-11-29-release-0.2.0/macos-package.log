@@ -1,0 +1,39 @@
+== signing the app
+<tmp> Plugin Manager.app: replacing existing signature
+<tmp> Plugin Manager.app: valid on disk
+<tmp> Plugin Manager.app: satisfies its Designated Requirement
+== building the installer
+pkgbuild: Inferring bundle components from contents of <tmp>
+pkgbuild: Adding component at Applications/OpenGrid Plugin Manager.app
+pkgbuild: Adding top-level preinstall script
+pkgbuild: Adding top-level postinstall script
+pkgbuild: Wrote package to <mac build>/dist/OpenGrid-Plugin-Manager-0.2.0-macos-unsigned.pkg
+removed 12 AppleDouble entries; 13 entries remain
+productsign: using timestamp authority for signature
+productsign: signing product with identity "Developer ID Installer: Marcos Deida (ZQYU67JUBH)" from keychain <home>/Library/Keychains/login.keychain-db
+productsign: adding certificate "Developer ID Certification Authority"
+productsign: adding certificate "Apple Root CA"
+productsign: Wrote signed product archive to <mac build>/dist/OpenGrid-Plugin-Manager-0.2.0-macos.pkg
+Package "OpenGrid-Plugin-Manager-0.2.0-macos.pkg":
+   Status: signed by a developer certificate issued by Apple for distribution
+   Signed with a trusted timestamp on: 2026-11-29 01:09:33 +0000
+   Certificate Chain:
+== notarizing (needs the AC_NOTARY keychain profile)
+Conducting pre-submission checks for OpenGrid-Plugin-Manager-0.2.0-macos.pkg and initiating connection to the Apple notary service...
+Submission ID received
+  id: 2f05690b-27d5-45b9-9859-b00c5477baba
+Successfully uploaded file
+  id: 2f05690b-27d5-45b9-9859-b00c5477baba
+  path: <mac build>/dist/OpenGrid-Plugin-Manager-0.2.0-macos.pkg
+Waiting for processing to complete.
+Current status: In Progress...Current status: In Progress....Current status: In Progress.....Current status: Accepted......Processing complete
+  id: 2f05690b-27d5-45b9-9859-b00c5477baba
+  status: Accepted
+
+Processing: <mac build>/dist/OpenGrid-Plugin-Manager-0.2.0-macos.pkg
+Processing: <mac build>/dist/OpenGrid-Plugin-Manager-0.2.0-macos.pkg
+The staple and validate action worked!
+Processing: <mac build>/dist/OpenGrid-Plugin-Manager-0.2.0-macos.pkg
+The validate action worked!
+== built <mac build>/dist/OpenGrid-Plugin-Manager-0.2.0-macos.pkg
+7c498c0891fe17bd706a7f5fd37e362de8f777a74e5ecf286afd85d7b006bd9f  <mac build>/dist/OpenGrid-Plugin-Manager-0.2.0-macos.pkg

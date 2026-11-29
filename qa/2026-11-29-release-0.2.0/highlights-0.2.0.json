@@ -1,7 +1,7 @@
 [
+  "Beta: the manager now runs on macOS, Windows and Linux",
   "A new window: plugin cards with pictures, installed and latest versions side by side, status lamps",
   "Linux: plugins install into your own folders (~/.vst3, ~/.clap, ~/.lv2), no password needed",
-  "The manager itself now comes for Windows and Linux too",
   "A failed update puts the previous version back, and install paths are checked",
   "Fixes for partial installs, interrupted downloads, prerelease order and Windows setup programs"
 ]

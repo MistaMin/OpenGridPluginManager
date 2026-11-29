@@ -1,0 +1,224 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running unittests src/main.rs (target/debug/deps/ogpm-b3fdcfd2bf21c494)
+
+running 1 test
+test tests::the_built_in_catalogue_needs_no_file_in_the_working_folder ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/deps/ogpm_app-7c7d3acba4b44f92)
+
+running 43 tests
+test app::tests::a_smooth_shade_is_one_run_and_a_hard_edge_starts_another ... ok
+test handoff::tests::windows_msi_runs_through_msiexec_and_exe_runs_directly ... ok
+test handoff::tests::reveal_selects_the_file_on_each_system ... ok
+test install::removal_tests::removal_lists_only_the_given_paths_and_restarts_audio_only_on_the_system_root ... ok
+test handoff::tests::dry_run_prints_and_starts_nothing ... ok
+test install::tests::elevated_commands_pass_the_script_path_intact ... ok
+test handoff::tests::mac_installers_open_with_open ... ok
+test install::tests::mac_script_removes_then_merges_and_only_restarts_audio_on_the_real_root ... ok
+test install::tests::extraction_keeps_the_executable_bit ... ok
+test install::tests::quoting_survives_spaces_and_quotes ... ok
+test install::tests::plan_refuses_paths_outside_the_plug_in_folders_before_any_script_is_written ... ok
+test install::tests::plan_maps_each_listed_bundle_and_rejects_missing_ones ... ok
+test install::tests::the_pkg_script_runs_the_system_installer_with_a_quoted_path ... ok
+test install::tests::windows_script_preserves_unicode_paths_for_legacy_powershell ... ok
+test install::tests::windows_scripts_fail_on_a_bundle_they_cannot_remove ... ok
+test model::tests::a_declared_build_class_wins_over_the_minimum_system ... ok
+test model::tests::a_download_from_an_older_release_is_not_installed_under_the_new_version ... ok
+test model::tests::a_failed_check_is_visible_and_offers_no_download ... ok
+test install::tests::extraction_preserves_internal_signing_links_and_refuses_external_targets ... ok
+test model::tests::a_partial_install_is_judged_by_its_oldest_copy_and_unreadable_copies_are_not_absent ... ok
+test model::tests::a_legacy_zip_is_offered_where_the_pkg_needs_a_newer_system ... ok
+test model::tests::a_release_without_checksums_is_not_offered_for_download ... ok
+test model::tests::a_verified_bundle_archive_installs_directly ... ok
+test model::tests::a_verified_macos_pkg_is_run_by_the_app_not_just_opened ... ok
+test model::tests::a_setup_program_is_opened_and_a_linux_tar_is_installed ... ok
+test model::tests::catalog_parses_with_optional_bundle_names ... ok
+test model::tests::a_verified_zip_is_shown_in_its_folder_not_opened ... ok
+test model::tests::download_progress_drives_the_button_and_the_bar ... ok
+test model::tests::manager_update_is_offered_only_when_newer ... ok
+test model::tests::manager_without_a_published_repo_reports_it ... ok
+test model::tests::percent_and_day_helpers ... ok
+test model::tests::not_installed_offers_install_with_the_right_installer_for_the_machine ... ok
+test model::tests::unscanned_or_unchecked_plugins_say_what_they_are_waiting_for ... ok
+test model::tests::up_to_date_has_no_action ... ok
+test install::tests::extracts_the_tree_and_refuses_escaping_paths ... ok
+test model::tests::update_offers_an_update_button_and_lists_changes ... ok
+test install::tests::removal_fails_when_a_bundle_cannot_be_deleted ... ok
+test install::tests::a_failed_linux_copy_puts_the_old_bundle_back ... ok
+test install::tests::a_tar_with_a_link_is_refused_before_anything_is_written ... ok
+test install::tests::the_mac_script_replaces_an_old_bundle_in_a_test_root ... ok
+test install::tests::a_failed_copy_restores_the_old_bundle ... ok
+test install::tests::a_linux_archive_installs_its_bundles_into_the_users_folders ... ok
+test app::tests::every_catalogue_plugin_has_a_banner ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+
+     Running unittests src/main.rs (target/debug/deps/ogpm_gui-63628c9b609dd2d9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/flows.rs (target/debug/deps/flows-5d90ff046a1a27ac)
+
+running 14 tests
+test demo_mode_offers_the_update_but_downloads_nothing ... ok
+test clicking_a_plugin_row_shows_its_details ... ok
+test a_release_without_a_checksum_cannot_be_downloaded ... ok
+test a_download_that_finishes_after_a_newer_release_was_found_is_dropped ... ok
+test the_list_scrolls_to_reach_the_last_catalogue_plugin ... ok
+test the_check_button_is_inert_in_demo_mode ... ok
+test update_downloads_verifies_and_installs_a_pkg_as_a_dry_run ... ok
+test a_download_that_fails_its_checksum_is_not_kept_and_can_be_retried ... ok
+test a_dry_run_describes_the_install_and_changes_nothing ... ok
+test a_verified_archive_installs_into_the_install_root_and_reports_it ... ok
+test an_unreachable_plugin_is_reported_as_failed_and_the_others_still_load ... ok
+test checks_run_in_the_background_and_fill_the_list ... ok
+test github_history_reads_each_release_manifest_for_its_highlights ... ok
+test a_linux_archive_installs_into_the_users_folders_and_its_version_is_remembered ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+     Running tests/zip_install.rs (target/debug/deps/zip_install-9db95079949abee7)
+
+running 3 tests
+test a_release_zip_installs_every_path_its_manifest_lists ... ignored, needs OGPM_TEST_ZIP and OGPM_TEST_MANIFEST
+test wrong_checksum_is_refused_and_nothing_is_kept ... ignored, needs the network and the published zip
+test zip_verifies_and_installs_into_a_test_root ... ignored, needs a zip: the network, or OGPM_TEST_ZIP
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/ogpm_manifest-24a8730a969ddb87)
+
+running 22 tests
+test checksum::tests::normalises_github_digests ... ok
+test classify::tests::mac_installers_are_universal_macos ... ok
+test checksum::tests::reads_sums_files_and_sidecars ... ok
+test classify::tests::windows_assets_and_their_cpus ... ok
+test classify::tests::linux_and_checksums_and_sources ... ok
+test manifest::tests::parses_a_valid_manifest ... ok
+test manifest::tests::parse_any_reads_schema_2_archives_and_install_paths ... ok
+test manifest::tests::a_pkg_archive_may_list_no_installs_but_a_zip_may_not ... ok
+test manifest::tests::rejects_unknown_fields_and_long_highlight_lists ... ok
+test manifest::tests::build_class_is_optional_on_an_archive ... ok
+test notes::tests::empty_body_gives_nothing ... ok
+test manifest::tests::parse_any_rejects_unknown_schemas_and_bad_archives ... ok
+test notes::tests::long_items_are_cut_on_a_word ... ok
+test notes::tests::falls_back_to_first_paragraph_sentence ... ok
+test manifest::tests::rejects_other_schemas_and_bad_versions ... ok
+test notes::tests::strips_markdown_and_links ... ok
+test notes::tests::takes_bold_titles_under_whats_new ... ok
+test version::tests::finds_version_inside_titles ... ok
+test version::tests::from_parts_trims_fourth_zero ... ok
+test version::tests::orders_numerically_not_as_text ... ok
+test version::tests::parses_tags_and_pads_with_zeros ... ok
+test version::tests::prerelease_sorts_before_release ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/deps/ogpm_scan-fd6bdb621057cb2f)
+
+running 1 test
+test record::tests::a_recorded_version_counts_until_the_copy_changes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/scan.rs (target/debug/deps/scan-b11a18e59f98cc47)
+
+running 10 tests
+test this_machines_installed_plugins_read_their_versions ... ignored
+test roots_for_this_platform_are_not_empty ... ok
+test pe_reader_handles_both_bit_widths_and_survives_truncation ... ok
+test missing_plugins_and_unreadable_copies_are_reported_as_such ... ok
+test a_single_file_clap_plugin_is_read_directly ... ok
+test reads_the_short_version_from_info_plist ... ok
+test windows_pe_version_is_read_from_the_module_inside_a_vst3_bundle ... ok
+test windows_module_info_json_is_read_before_the_binary ... ok
+test mixed_formats_report_the_oldest_and_say_so ... ok
+test reads_binary_property_lists_too ... ok
+
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (target/debug/deps/ogpm_updater-96c2ea65914a5f64)
+
+running 1 test
+test cache::tests::concurrent_stores_of_one_url_never_leave_a_partial_entry ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.65s
+
+     Running tests/live.rs (target/debug/deps/live-5a0f5300c8be0e30)
+
+running 3 tests
+test a_real_asset_downloads_and_verifies_against_its_digest ... ignored
+test latest_release_of_each_catalogue_plugin_resolves_with_an_installer ... ignored
+test recent_releases_list_is_newest_first_without_drafts ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/live_index.rs (target/debug/deps/live_index-51a7b3a080170141)
+
+running 1 test
+test the_live_site_lists_every_published_plugin ... ignored, needs the network
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/offline.rs (target/debug/deps/offline-b50aad1fdbffc0d9)
+
+running 10 tests
+test bad_repository_names_fail_before_any_request ... ok
+test other_errors_keep_their_status ... ok
+test digests_come_from_a_checksum_listing_when_the_service_has_none ... ok
+test rate_limit_is_reported_with_its_reset_time ... ok
+test a_304_without_a_cache_entry_is_an_error_not_a_panic ... ok
+test a_tar_gz_labelled_gzip_encoded_is_kept_byte_for_byte ... ok
+test second_request_revalidates_with_etag_and_reuses_the_body ... ok
+test a_static_index_lists_releases_and_each_manifest_names_its_archives ... ok
+test downloads_are_kept_only_when_the_digest_matches ... ok
+test progress_reports_every_chunk_up_to_the_full_size ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/resolve.rs (target/debug/deps/resolve-5faa9867310e3177)
+
+running 12 tests
+test a_build_for_the_other_cpu_is_never_offered ... ok
+test drafts_are_never_offered ... ok
+test a_schema_2_manifest_points_the_installer_at_its_bundle_zip ... ok
+test a_runnable_legacy_zip_wins_over_a_pkg_this_system_cannot_run ... ok
+test status_compares_installed_with_latest ... ok
+test hybrideq_latest_resolves_with_notes_and_checksums ... ok
+test changes_since_lists_newer_releases_newest_first ... ok
+test version_comes_from_title_when_the_tag_has_no_number ... ok
+test blue_and_tube_channel_installers ... ok
+test pre_releases_are_left_out_of_changes ... ok
+test hybrideq_picks_the_right_installer_per_platform ... ok
+test openpreamp_prefers_pkg_and_matches_windows_cpu ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests ogpm_app
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests ogpm_manifest
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests ogpm_scan
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests ogpm_updater
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

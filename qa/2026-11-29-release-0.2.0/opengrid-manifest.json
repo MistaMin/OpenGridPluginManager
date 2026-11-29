@@ -1,0 +1,66 @@
+{
+  "schema": 2,
+  "plugin": "OpenGrid Plugin Manager",
+  "version": "0.2.0",
+  "released": "2026-11-29",
+  "highlights": [
+    "Beta: the manager now runs on macOS, Windows and Linux",
+    "A new window: plugin cards with pictures, installed and latest versions side by side, status lamps",
+    "Linux: plugins install into your own folders (~/.vst3, ~/.clap, ~/.lv2), no password needed",
+    "A failed update puts the previous version back, and install paths are checked",
+    "Fixes for partial installs, interrupted downloads, prerelease order and Windows setup programs"
+  ],
+  "archives": [
+    {
+      "os": "linux",
+      "arch": [
+        "x86_64"
+      ],
+      "min_os": "2.34",
+      "build_class": "modern",
+      "name": "OpenGrid-Plugin-Manager-0.2.0-linux-x86_64.tar.gz",
+      "size": 4061759,
+      "sha256": "0e5092c691bf34ec06c682f80fa5045101858220c567c2117f17f94725699a54",
+      "installs": [
+        {
+          "format": "app",
+          "path": "usr/bin/ogpm-gui"
+        }
+      ]
+    },
+    {
+      "os": "macos",
+      "arch": [
+        "universal"
+      ],
+      "min_os": "10.6.8",
+      "build_class": "legacy",
+      "name": "OpenGrid-Plugin-Manager-0.2.0-macos.pkg",
+      "size": 5165395,
+      "sha256": "7c498c0891fe17bd706a7f5fd37e362de8f777a74e5ecf286afd85d7b006bd9f",
+      "installs": [
+        {
+          "format": "app",
+          "path": "Applications/OpenGrid Plugin Manager.app"
+        }
+      ]
+    },
+    {
+      "os": "windows",
+      "arch": [
+        "x64"
+      ],
+      "min_os": "10.0",
+      "build_class": "modern",
+      "name": "OpenGrid-Plugin-Manager-0.2.0-windows-x64-setup.exe",
+      "size": 4076366,
+      "sha256": "7c1619950be317842d84c0b71fbda1bad3da1d68315fccb7d06a7cb8160eaad9",
+      "installs": [
+        {
+          "format": "app",
+          "path": "OpenGrid Plugin Manager/ogpm-gui.exe"
+        }
+      ]
+    }
+  ]
+}

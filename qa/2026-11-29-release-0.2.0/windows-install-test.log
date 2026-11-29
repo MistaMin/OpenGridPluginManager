@@ -1,0 +1,34 @@
+setup exit: 0
+
+Name                     Length
+----                     ------
+AppIcon.ico               35003
+LICENSE.txt                1077
+ogpm-gui.exe            4231168
+ogpm.exe                2728448
+THIRD_PARTY_LICENSES.md    5957
+unins000.dat               2333
+unins000.exe            4429042
+
+
+
+setup signature: NotSigned
+gui file version: ''
+--- ogpm check (first lines)
+HybridEQ  (MistaMin/HybridEQ)
+  installed  2.0.1  (VST3, CLAP, LV2)
+  latest     2.0.0  published 2026-11-23
+  status     installed copy is newer than the release
+  installer  HybridEQ-2.0.0-windows-x64-setup.exe  (checksum known)
+  highlights (Manifest):
+    - Rewritten in Rust: the same EQ, preamp circuits and harmonics; 1.6 projects open unchanged.
+    - AUTO GAIN for loudness-matched comparisons and DELTA to hear only what changes.
+    - Resizable editor with crisper text, and sample-accurate automation.
+    - Windows (x64, ARM64) and Linux (x86_64, aarch64) builds alongside macOS.
+
+OpenPreamp  (MistaMin/OpenPreamp)
+start menu entry: OpenGrid Plugin Manager.lnk
+uninstall entry: OpenGrid Plugin Manager 0.2.0 0.2.0
+uninstall exit: 0
+left after uninstall: 0 files
+start menu after uninstall: 0

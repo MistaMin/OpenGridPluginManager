@@ -1,0 +1,16 @@
+== arm64 (macOS 11.0 and later)
+    Finished `release` profile [optimized] target(s) in 0.34s
+== x86_64 (macOS 10.6.8 and later), from a copy with the Rust 1.74 lock file
+    Finished release [optimized] target(s) in 45.38s
+== checks
+Architectures in the fat file: <mac build>/dist/ogpm-gui are: x86_64 arm64 
+  x86_64 minimum: 10.6
+  arm64 minimum: 11.0
+Architectures in the fat file: <mac build>/dist/ogpm are: x86_64 arm64 
+  x86_64 minimum: 10.6
+  arm64 minimum: 11.0
+Built <mac build>/dist/AppIcon.icns
+4ea8034f3f7d017314b15ace0d9f7622dd40ef47aa4db1d62c2dbad328c207d1  ogpm-gui
+fe70581377dcda1ff5b787196704f2f6bbacc12f8c502f8528736e82d59b442e  ogpm
+bc5c933150b905b8f0e6874b1fd7fadb137e0c56a706f216c27011674c459d54  AppIcon.icns
+done: <mac build>/dist

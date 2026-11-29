@@ -8,7 +8,10 @@
 | --- |
 | ![Blue Channel 0.1.0 installed, 1.1.0 available, with the changes since 0.1.0 and the Update button](docs/images/update.png) |
 
-## Version 0.2.0
+## Version 0.2.0 (beta)
+
+0.2.0 is beta software: the first release for Windows and Linux, and a new window on every system.
+Please report problems on the [issues page](https://github.com/MistaMin/OpenGridPluginManager/issues).
 
 - A new window: plugin cards with pictures, installed and latest versions side by side, status lamps.
 - Linux: plugins install into your own folders (`~/.vst3`, `~/.clap`, `~/.lv2`), no password needed.

@@ -1,0 +1,12 @@
+0e5092c691bf34ec06c682f80fa5045101858220c567c2117f17f94725699a54
+Installed OpenGrid Plugin Manager into <tmp>/prefix. Start it from the applications menu or with <tmp>/prefix/bin/ogpm-gui.
+prefix/bin/ogpm
+prefix/bin/ogpm-gui
+prefix/share/applications/mimeinfo.cache
+prefix/share/applications/opengrid-plugin-manager.desktop
+prefix/share/doc/opengrid-plugin-manager/LICENSE
+prefix/share/doc/opengrid-plugin-manager/THIRD_PARTY_LICENSES.md
+prefix/share/icons/hicolor/256x256/apps/opengrid-plugin-manager.png
+smoke ok frames=2 size=1366x768 scale=1
+Removed OpenGrid Plugin Manager from <tmp>/prefix.
+files left: 0
