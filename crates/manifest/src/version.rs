@@ -82,9 +82,28 @@ impl Version {
     pub fn major_at_least(&self, major: u64) -> bool {
         self.parts.first().copied().unwrap_or(0) >= major
     }
+}
 
-    pub fn is_prerelease(&self) -> bool {
-        self.pre.is_some()
+/// Pre-release tags compared by dot-separated identifier: numbers numerically, numbers before
+/// words, and a shorter tag first when one is a prefix of the other (`beta.2` < `beta.10`).
+fn cmp_pre(a: &str, b: &str) -> Ordering {
+    let num = |s: &str| if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) { s.parse::<u64>().ok() } else { None };
+    let (mut x, mut y) = (a.split('.'), b.split('.'));
+    loop {
+        let o = match (x.next(), y.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(p), Some(q)) => match (num(p), num(q)) {
+                (Some(m), Some(n)) => m.cmp(&n),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => p.cmp(q),
+            },
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
     }
 }
 
@@ -103,7 +122,7 @@ impl Ord for Version {
             (None, None) => Ordering::Equal,
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
-            (Some(a), Some(b)) => a.cmp(b),
+            (Some(a), Some(b)) => cmp_pre(a, b),
         }
     }
 }
@@ -163,7 +182,9 @@ mod tests {
     fn prerelease_sorts_before_release() {
         assert!(v("1.2.0-beta.1") < v("1.2.0"));
         assert!(v("1.2.0-beta.2") > v("1.2.0-beta.1"));
-        assert!(v("1.2.0-beta.1").is_prerelease());
+        assert!(v("1.2.0-beta.10") > v("1.2.0-beta.2"));
+        assert!(v("1.2.0-rc.1") > v("1.2.0-beta.10"));
+        assert!(v("1.2.0-beta") < v("1.2.0-beta.1"));
         assert_eq!(v("1.2.0+build.7"), v("1.2.0"));
     }
 

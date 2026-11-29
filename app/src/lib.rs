@@ -7,3 +7,5 @@ pub mod handoff;
 pub mod install;
 pub mod model;
 pub mod tasks;
+#[cfg(any(target_os = "linux", feature = "x11"))]
+pub mod x11;

@@ -43,6 +43,8 @@ pub struct Asset {
     pub min_os: Option<Version>,
     /// Where the archive's files go, from a schema 2 manifest. Empty otherwise.
     pub installs: Vec<InstallEntry>,
+    /// `modern` or `legacy` when a schema 2 manifest says so. None otherwise.
+    pub build_class: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +114,7 @@ pub fn resolve(repo: &str, raw: &RawRelease, manifest: Option<&Manifest>) -> Res
                 kind,
                 min_os: None,
                 installs: Vec::new(),
+                build_class: None,
             }
         })
         .collect();
@@ -165,6 +168,7 @@ fn apply_manifest(assets: &mut [Asset], manifest: &Manifest) {
                     asset.min_os = Version::parse(&archive.min_os);
                     asset.sha256 = checksum::normalise(&archive.sha256);
                     asset.installs = archive.installs.clone();
+                    asset.build_class = archive.build_class.clone();
                 }
             }
         }
@@ -172,30 +176,23 @@ fn apply_manifest(assets: &mut [Asset], manifest: &Manifest) {
 }
 
 impl PluginRelease {
-    /// The file to install on `platform` for a machine with `cpu`, or None when the release has
-    /// no installer for that platform. Matching CPU comes first, then universal or unlabelled
-    /// files, then the other CPU. Within that, the file kind decides: pkg, dmg, msi, setup exe,
-    /// zip, tar.gz.
-    pub fn installer(&self, platform: Platform, cpu: Arch) -> Option<&Asset> {
+    /// The file to install on `platform` for a machine with `cpu` running system version `os`, or
+    /// None when the release has none it can run. Files built for the other CPU, or for a newer
+    /// system than `os`, are left out. Matching CPU comes before universal or unlabelled files.
+    /// Within that, the file kind decides: pkg, dmg, msi, setup exe, zip, tar.gz.
+    pub fn installer(&self, platform: Platform, cpu: Arch, os: [u64; 3]) -> Option<&Asset> {
         let kinds: &[Kind] = match platform {
             Platform::MacOs => &[Kind::Pkg, Kind::Dmg, Kind::Zip],
             Platform::Windows => &[Kind::Msi, Kind::SetupExe, Kind::Zip],
             Platform::Linux => &[Kind::TarGz, Kind::Zip],
             Platform::Any => return None,
         };
-        let cpu_rank = |a: &Asset| {
-            if a.arch == cpu {
-                0
-            } else if matches!(a.arch, Arch::Universal | Arch::Any) {
-                1
-            } else {
-                2
-            }
-        };
         self.assets
             .iter()
             .filter(|a| a.platform == platform && kinds.contains(&a.kind))
-            .min_by_key(|a| (cpu_rank(a), kinds.iter().position(|k| *k == a.kind).unwrap_or(usize::MAX)))
+            .filter(|a| a.arch == cpu || matches!(a.arch, Arch::Universal | Arch::Any))
+            .filter(|a| a.min_os.as_ref().filter(|v| v.triple() > os).is_none())
+            .min_by_key(|a| (a.arch != cpu, kinds.iter().position(|k| *k == a.kind).unwrap_or(usize::MAX)))
     }
 }
 

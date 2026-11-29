@@ -10,14 +10,24 @@ Writes <site folder>/index.json. The manifest URLs are <base>/<owner>/<repo>/<ve
 newest version first. Nothing is uploaded by this script.
 """
 import json
-import re
 import sys
 from pathlib import Path
 
 
 def version_key(v: str):
-    parts = [int(p) if p.isdigit() else 0 for p in re.split(r"[.\-]", v)]
-    return tuple(parts)
+    """Sort key for a version folder name: numbers first, then a stable release above its
+    prereleases, then prerelease parts (numbers numerically, numbers before words).
+
+    >>> sorted(["1.0.0", "1.0.0-beta.1", "0.9", "1.0.0-beta.10", "1.0.0-beta.2", "1.0.0-rc.1"], key=version_key)
+    ['0.9', '1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-beta.10', '1.0.0-rc.1', '1.0.0']
+    >>> version_key("v1.2") == version_key("1.2.0")
+    True
+    """
+    core, _, pre = v.lstrip("vV").split("+")[0].partition("-")
+    nums = [int(p) if p.isdigit() else 0 for p in core.split(".")]
+    nums += [0] * (4 - len(nums))
+    pre_parts = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split(".")) if pre else ()
+    return (tuple(nums), not pre, pre_parts)
 
 
 def main() -> None:

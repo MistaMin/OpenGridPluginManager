@@ -72,6 +72,8 @@ pub struct ArchiveEntry {
     pub name: String,
     pub size: u64,
     pub sha256: String,
+    /// Where each bundle goes. Only archives the app unpacks need it; see `parse_any`.
+    #[serde(default)]
     pub installs: Vec<InstallEntry>,
 }
 
@@ -126,9 +128,9 @@ pub fn parse_v2(json: &str) -> Result<ManifestV2, ManifestError> {
         if a.sha256.len() != 64 || !a.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(ManifestError::BadVersion(format!("sha256 of {} is not a SHA-256 digest", a.name)));
         }
-        // A .pkg installs itself, so its install list may be empty. Every other archive needs it,
-        // because the app copies each listed path out of the archive.
-        if a.installs.is_empty() && !a.name.to_ascii_lowercase().ends_with(".pkg") {
+        // The app copies each listed path out of a zip or .tar.gz, so those need the list. An
+        // installer (pkg, disk image, msi, setup program) installs itself and may leave it out.
+        if a.installs.is_empty() && matches!(crate::classify::classify(&a.name).kind, crate::Kind::Zip | crate::Kind::TarGz) {
             return Err(ManifestError::BadVersion(format!("{} lists no installs", a.name)));
         }
     }
@@ -223,7 +225,15 @@ mod tests {
             .replace("\"installs\": [{\"format\": \"vst3\", \"path\": \"Library/Audio/Plug-Ins/VST3/Blue Channel.vst3\"}]", "\"installs\": []");
         assert!(parse_any(&pkg).is_ok(), "a pkg needs no install list");
         let zip = pkg.replace(".pkg", ".zip");
-        assert!(parse_any(&zip).is_err(), "a zip does")
+        assert!(parse_any(&zip).is_err(), "a zip does");
+        // A legacy disk image entry as the site publishes it: no install list at all.
+        let dmg = pkg.replace("Blue-Channel-1.0.0-macos.pkg", "Blue-Channel-Legacy-1.0.0.dmg");
+        let key = dmg.find("\"installs\": []").unwrap();
+        let comma = dmg[..key].rfind(',').unwrap();
+        let dmg = format!("{}{}", &dmg[..comma], &dmg[key + "\"installs\": []".len()..]);
+        assert!(!dmg.contains("installs"), "{dmg}");
+        assert!(parse_any(&dmg).is_ok(), "a disk image is opened, not unpacked");
+        assert!(parse_any(&dmg.replace(".dmg", "-linux-x86_64.tar.gz")).is_err(), "a .tar.gz is unpacked");
     }
 
     #[test]

@@ -1,6 +1,8 @@
-//! The window: a plugin tree with modern and legacy builds, a detail panel, the action buttons
-//! and a status line, on goodlookindri-shell. Buttons and the lamp come from the shell's widgets;
-//! the tree, the detail text, the background and the status line are drawn here at 18 px.
+//! The window, on goodlookindri-shell: a header with the manager's own update, a toolbar with the
+//! counts and the bulk actions, plugin cards on the left, the selected plugin's details and buttons
+//! on the right, and a status display. Everything is drawn here. The look follows opengrid.studio
+//! (navy surfaces, cyan, amber and indigo accents, pill badges) and the plugins' console panels
+//! (letter-spaced section labels, LEDs, value windows), with each plugin's screenshot on top.
 
 use crate::handoff::{self, Command};
 use crate::model::{ButtonAction, CatalogEntry, Download, InstallState, Latest, Machine, Manager, Plugin};
@@ -8,7 +10,6 @@ use crate::tasks::{self, Msg, Target, Work};
 use goodlookindri::color::Color;
 use goodlookindri::scene::{Cmd, Point, Rect, Scene};
 use goodlookindri_shell::text;
-use goodlookindri_shell::ui::{Kind, Ui, Widget};
 use goodlookindri_shell::{App, Config, Event};
 use ogpm_manifest::{Status, Version};
 use ogpm_scan::Roots;
@@ -24,17 +25,16 @@ const DEFAULT_SELF_REPO: &str = "MistaMin/OpenGridPluginManager";
 /// Where the plugin list, release notes and installers are published.
 const DEFAULT_INDEX: &str = "https://opengrid.studio/ogpm";
 
-/// The text size for everything in the window.
-const TEXT: f32 = 18.0;
-const PAD: f32 = 12.0;
+/// Text sizes: body, secondary lines, and the letter-spaced capitals of labels and pills.
+const TEXT: f32 = 16.0;
+const SMALL: f32 = 14.0;
+const CAPS: f32 = 11.0;
 
 pub mod id {
     pub const CHECK: u32 = 1;
     pub const ACTION: u32 = 2;
     pub const MANAGER: u32 = 3;
     pub const QUIT: u32 = 4;
-    pub const LAMP: u32 = 5;
-    pub const BAR: u32 = 6;
     pub const UPDATE_ALL: u32 = 7;
     pub const REMOVE_ALL: u32 = 8;
     pub const REMOVE_ONE: u32 = 9;
@@ -42,37 +42,32 @@ pub mod id {
     pub const DETAIL: u32 = 20;
     pub const STATUS: u32 = 21;
     pub const MANAGER_LINE: u32 = 22;
-    /// Kept for the list's id in older tests; the tree is drawn by the window.
-    pub const LIST: u32 = 23;
 }
 
 /// Where everything sits, in window points. Tests click these positions.
 pub mod layout {
     use goodlookindri::scene::Rect;
-    pub const LIST: Rect = Rect { x: 24.0, y: 100.0, w: 380.0, h: 460.0 };
-    pub const DETAIL: Rect = Rect { x: 420.0, y: 100.0, w: 516.0, h: 460.0 };
-    pub const BAR: Rect = Rect { x: 420.0, y: 572.0, w: 516.0, h: 10.0 };
-    pub const LAMP: Rect = Rect { x: 912.0, y: 112.0, w: 14.0, h: 14.0 };
-    pub const ROW1_Y: f32 = 592.0;
-    pub const ROW2_Y: f32 = 648.0;
-    pub const BUTTON_H: f32 = 44.0;
-    pub const CHECK: Rect = Rect { x: 24.0, y: ROW1_Y, w: 128.0, h: BUTTON_H };
-    pub const ACTION: Rect = Rect { x: 164.0, y: ROW1_Y, w: 236.0, h: BUTTON_H };
-    pub const UPDATE_ALL: Rect = Rect { x: 412.0, y: ROW1_Y, w: 196.0, h: BUTTON_H };
-    pub const REMOVE_ALL: Rect = Rect { x: 620.0, y: ROW1_Y, w: 176.0, h: BUTTON_H };
-    pub const QUIT: Rect = Rect { x: 808.0, y: ROW1_Y, w: 128.0, h: BUTTON_H };
-    pub const MANAGER: Rect = Rect { x: 24.0, y: ROW2_Y, w: 380.0, h: BUTTON_H };
-    pub const REMOVE_ONE: Rect = Rect { x: 412.0, y: ROW2_Y, w: 196.0, h: BUTTON_H };
-    pub const STATUS_Y: f32 = 712.0;
-    /// Each plugin takes one plugin row and two build rows (modern, legacy).
-    pub const PLUGIN_ROW: f32 = 30.0;
-    pub const BUILD_ROW: f32 = 24.0;
-    pub const PLUGIN_SPAN: f32 = PLUGIN_ROW + 2.0 * BUILD_ROW;
-    pub const TREE_TOP: f32 = LIST.y + 12.0;
+    pub const HEADER_H: f32 = 84.0;
+    pub const MANAGER: Rect = Rect { x: 620.0, y: 16.0, w: 316.0, h: 36.0 };
+    pub const CHECK: Rect = Rect { x: 604.0, y: 100.0, w: 140.0, h: 40.0 };
+    pub const UPDATE_ALL: Rect = Rect { x: 756.0, y: 100.0, w: 180.0, h: 40.0 };
+    pub const LIST: Rect = Rect { x: 24.0, y: 156.0, w: 372.0, h: 466.0 };
+    pub const DETAIL: Rect = Rect { x: 412.0, y: 156.0, w: 524.0, h: 466.0 };
+    pub const BAR: Rect = Rect { x: 432.0, y: 551.0, w: 484.0, h: 4.0 };
+    pub const ACTION: Rect = Rect { x: 432.0, y: 562.0, w: 284.0, h: 44.0 };
+    pub const REMOVE_ONE: Rect = Rect { x: 728.0, y: 562.0, w: 188.0, h: 44.0 };
+    pub const STATUS: Rect = Rect { x: 24.0, y: 638.0, w: 640.0, h: 44.0 };
+    pub const REMOVE_ALL: Rect = Rect { x: 676.0, y: 638.0, w: 148.0, h: 44.0 };
+    pub const QUIT: Rect = Rect { x: 836.0, y: 638.0, w: 100.0, h: 44.0 };
+    pub const FOOTER_Y: f32 = 724.0;
+    /// Each plugin is one card; a card starts every `CARD_SPAN` points.
+    pub const CARD_H: f32 = 64.0;
+    pub const CARD_SPAN: f32 = 72.0;
+    pub const TREE_TOP: f32 = LIST.y + 8.0;
 
-    /// Centre of the plugin row `index` when the list is not scrolled.
+    /// Centre of plugin card `index` when the list is not scrolled.
     pub fn plugin_row_centre(index: usize) -> (f32, f32) {
-        (LIST.x + 60.0, TREE_TOP + PLUGIN_SPAN * index as f32 + PLUGIN_ROW / 2.0)
+        (LIST.x + 60.0, TREE_TOP + CARD_SPAN * index as f32 + CARD_H / 2.0)
     }
 
     pub fn centre(r: Rect) -> (f32, f32) {
@@ -80,26 +75,34 @@ pub mod layout {
     }
 }
 
-const INK: Color = Color(0xffe8e8e8);
-const MUTED: Color = Color(0xff9a9a9a);
-const CYAN: Color = Color(0xff4f9dff);
-const ACID: Color = Color(0xffe8e8e8);
-const GREEN: Color = Color(0xff5bc46a);
-const AMBER: Color = Color(0xffe0a030);
-const GREY: Color = Color(0xff6b6b6b);
+// The opengrid.studio palette.
+const BG: Color = Color(0xff07090d);
+const BG_MAIN: Color = Color(0xff0c0f17);
+const SURFACE: Color = Color(0xff131823);
+const RAISED: Color = Color(0xff1a2232);
+const EDGE: Color = Color(0x14ffffff);
+const EDGE_STRONG: Color = Color(0x29ffffff);
+const INK: Color = Color(0xfff1f5f9);
+const MUTED: Color = Color(0xff94a3b8);
+const SUBTLE: Color = Color(0xff64748b);
+const DARK_INK: Color = Color(0xff06111e);
+const CYAN: Color = Color(0xff38bdf8);
+const AMBER: Color = Color(0xfff59e0b);
+const INDIGO: Color = Color(0xff818cf8);
+const GREEN: Color = Color(0xff34d399);
+const ROSE: Color = Color(0xfff87171);
+/// One accent per plugin, in list order, so neighbouring cards differ (the plugins' band colours).
+const ACCENTS: [Color; 8] = [CYAN, AMBER, INDIGO, GREEN, ROSE, Color(0xfff472b6), Color(0xff2dd4bf), Color(0xfffb923c)];
 
-/// One line of the tree: a plugin, or one of its two builds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row {
-    Plugin(usize),
-    Build { plugin: usize, modern: bool },
+fn accent(index: usize) -> Color {
+    ACCENTS[index % ACCENTS.len()]
 }
 
 pub struct GuiApp {
-    ui: Ui,
     buttons: Vec<Button>,
-    /// The button under the pointer, for its highlight.
+    /// The button and the plugin card under the pointer, for their highlight.
     hover: Option<u32>,
+    hover_card: Option<usize>,
     plugins: Vec<Plugin>,
     manager: Manager,
     selected: usize,
@@ -108,7 +111,7 @@ pub struct GuiApp {
     rx: Receiver<Msg>,
     work: Option<Work>,
     dry_run: bool,
-    /// Pixels the tree is scrolled down by.
+    /// Pixels the list is scrolled down by.
     scroll: f32,
     /// Plugins waiting for Update all, and the one being worked on.
     bulk: VecDeque<usize>,
@@ -120,6 +123,8 @@ pub struct GuiApp {
     removing: bool,
     /// When the plugins were last checked, for the periodic re-check.
     last_check: std::time::Instant,
+    /// Seconds of busy time, for the pulsing status LED.
+    phase: f32,
     /// Current display scale and offset for scale-to-fit layouts.
     view_scale: f32,
     view_offset: (f32, f32),
@@ -211,43 +216,175 @@ pub fn config(smoke_ms: Option<u64>) -> Config {
     Config { title: "OpenGrid Plugin Manager".into(), width, height, smoke_ms }
 }
 
-/// A button the window draws itself, so its label uses the window's 18 px text.
+/// How a button looks: filled for the main action, outlined red for removal, greyed when it does nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    Primary,
+    Go,
+    Plain,
+    Danger,
+    /// A removal waiting for its second press.
+    Armed,
+    Off,
+}
+
+/// A button the window draws itself.
 #[derive(Clone, Debug)]
 struct Button {
     id: u32,
     rect: Rect,
     label: String,
-    colour: Color,
+    look: Look,
 }
 
 fn build_buttons() -> Vec<Button> {
-    let b = |id, rect: Rect, label: &str, colour: Color| Button { id, rect, label: label.into(), colour };
+    let b = |id, rect: Rect, label: &str, look| Button { id, rect, label: label.into(), look };
     vec![
-        b(id::CHECK, layout::CHECK, "Check now", Color(0xff2f6fc4)),
-        b(id::ACTION, layout::ACTION, "Checking...", Color(0xff2f6fc4)),
-        b(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", Color(0xff2f8a4e)),
-        b(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", Color(0xffb8413a)),
-        b(id::REMOVE_ONE, layout::REMOVE_ONE, "Remove selected", Color(0xffb8413a)),
-        b(id::QUIT, layout::QUIT, "Quit", Color(0xff5a5a5a)),
-        b(id::MANAGER, layout::MANAGER, "Checking...", Color(0xff2f6fc4)),
+        b(id::CHECK, layout::CHECK, "Check now", Look::Plain),
+        b(id::ACTION, layout::ACTION, "Checking...", Look::Primary),
+        b(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", Look::Go),
+        b(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", Look::Danger),
+        b(id::REMOVE_ONE, layout::REMOVE_ONE, "Remove selected", Look::Danger),
+        b(id::QUIT, layout::QUIT, "Quit", Look::Plain),
+        b(id::MANAGER, layout::MANAGER, "Checking...", Look::Plain),
     ]
 }
 
-fn build_ui() -> Ui {
-    Ui::new(vec![
-        Widget::new(id::LAMP, layout::LAMP, Kind::Lamp { colour: GREY, lit: false }),
-        Widget::new(id::BAR, layout::BAR, Kind::Bar { value: 0.0, colour: CYAN }),
-    ])
+fn alpha(c: Color, a: u8) -> Color {
+    Color((c.0 & 0x00ff_ffff) | (a as u32) << 24)
+}
+
+/// `c` with its red, green and blue scaled by `k`.
+fn shade(c: Color, k: f32) -> Color {
+    let ch = |s: u32| ((((c.0 >> s) & 0xff) as f32 * k).min(255.0) as u32) << s;
+    Color((c.0 & 0xff00_0000) | ch(16) | ch(8) | ch(0))
+}
+
+/// The bundled face has no bold, so headings are drawn twice half a point apart.
+fn bold(scene: &mut Scene, at: Point, s: impl Into<String>, colour: Color, size: f32, center: bool) {
+    let s = s.into();
+    scene.text(at, s.clone(), colour, size, center);
+    scene.text(Point::new(at.x + 0.5, at.y), s, colour, size, center);
+}
+
+fn caps_width(s: &str, size: f32) -> f32 {
+    let s = s.to_uppercase();
+    s.chars().map(|c| text::width(c.encode_utf8(&mut [0; 4]), size) + size * 0.12).sum::<f32>() - size * 0.12
+}
+
+/// Letter-spaced capitals, the panels' section label. Returns the width.
+fn caps(scene: &mut Scene, at: Point, s: &str, colour: Color, size: f32) -> f32 {
+    let mut x = at.x;
+    for c in s.to_uppercase().chars() {
+        let g = c.to_string();
+        let w = text::width(&g, size);
+        scene.text(Point::new(x, at.y), g, colour, size, false);
+        x += w + size * 0.12;
+    }
+    x - size * 0.12 - at.x
+}
+
+fn pill_width(s: &str) -> f32 {
+    caps_width(s, CAPS) + 20.0
+}
+
+/// A badge like the site's: tinted fill, edge and capitals, its left end at `at.x`, centred on `at.y`.
+fn pill(scene: &mut Scene, at: Point, s: &str, colour: Color) {
+    let r = Rect::new(at.x, at.y - 11.0, pill_width(s), 22.0);
+    scene.fill_round(r, 11.0, alpha(colour, 0x26), alpha(colour, 0x1a), true);
+    scene.stroke_round(r, 11.0, alpha(colour, 0x70), 1.0);
+    caps(scene, Point::new(at.x + 10.0, at.y), s, colour, CAPS);
+}
+
+/// An LED with a halo; `glow` from 0 (unlit) to 1.
+fn led(scene: &mut Scene, c: Point, colour: Color, glow: f32) {
+    if glow > 0.0 {
+        scene.fill_ellipse_solid(Scene::ellipse_at(c, 8.0), alpha(colour, (glow * 60.0) as u8));
+        scene.fill_ellipse_solid(Scene::ellipse_at(c, 4.0), colour);
+    } else {
+        scene.fill_ellipse_solid(Scene::ellipse_at(c, 4.0), shade(colour, 0.35));
+    }
+}
+
+/// Up to two letters: the first, then the next capital ("HybridEQ" is HE, "Blue Channel" is BC).
+fn initials(name: &str) -> String {
+    let mut out: String = name.chars().take(1).collect();
+    out.extend(name.chars().skip(1).filter(|c| c.is_ascii_uppercase()).take(1));
+    out
+}
+
+/// A round plugin badge with its initials in the plugin's accent.
+fn avatar(scene: &mut Scene, c: Point, size: f32, colour: Color, name: &str) {
+    let r = Scene::ellipse_at(c, size / 2.0);
+    scene.fill_ellipse(r, alpha(colour, 0x48), alpha(colour, 0x14));
+    scene.stroke_ellipse(r.expanded(-0.75), alpha(colour, 0xb0), 1.5);
+    bold(scene, c, initials(name), colour, size * 0.38, true);
+}
+
+/// A rounded panel on the page.
+fn panel(scene: &mut Scene, r: Rect) {
+    scene.fill_round(r, 12.0, SURFACE, Color(0xff0f131c), true);
+    scene.stroke_round(r, 12.0, EDGE, 1.0);
+}
+
+/// A section label with the plugins' coloured bar in front.
+fn section(scene: &mut Scene, at: Point, s: &str, colour: Color) {
+    scene.fill_round(Rect::new(at.x, at.y - 7.0, 3.0, 14.0), 1.5, colour, colour, true);
+    caps(scene, Point::new(at.x + 11.0, at.y), s, MUTED, CAPS);
+}
+
+/// A value window like the plugins' readouts: a label above a dark box.
+fn readout(scene: &mut Scene, r: Rect, label: &str, value: &str, colour: Color) {
+    caps(scene, Point::new(r.x + 2.0, r.y - 12.0), label, SUBTLE, CAPS);
+    scene.fill_round(r, 6.0, BG, Color(0xff0b0f17), true);
+    scene.stroke_round(r, 6.0, EDGE_STRONG, 1.0);
+    let (cx, cy) = layout::centre(r);
+    bold(scene, Point::new(cx, cy), text::ellipsize(value, 20.0, r.w - 12.0), colour, 20.0, true);
 }
 
 fn paint_button(scene: &mut Scene, b: &Button, hover: bool) {
     let r = b.rect;
-    scene.fill_round(r, 4.0, b.colour, b.colour, true);
-    let edge = if hover { Color(0xffffffff) } else { b.colour };
-    scene.stroke_round(r, 4.0, edge, 1.0);
+    let hover = hover && b.look != Look::Off;
+    let (fill, edge, ink) = match b.look {
+        Look::Primary => (CYAN, CYAN, DARK_INK),
+        Look::Go => (GREEN, GREEN, DARK_INK),
+        Look::Armed => (ROSE, ROSE, DARK_INK),
+        Look::Plain => (RAISED, if hover { CYAN } else { EDGE_STRONG }, INK),
+        Look::Danger => (alpha(ROSE, if hover { 0x30 } else { 0x14 }), alpha(ROSE, 0x90), ROSE),
+        Look::Off => (SURFACE, EDGE, SUBTLE),
+    };
+    if matches!(b.look, Look::Primary | Look::Go | Look::Armed) {
+        // The site's glow under its primary buttons, stronger under the pointer.
+        scene.fill_round(r.expanded(if hover { 5.0 } else { 3.0 }), 12.0, alpha(fill, if hover { 0x50 } else { 0x28 }), alpha(fill, 0x10), true);
+        let top = shade(fill, if hover { 1.15 } else { 1.05 });
+        scene.fill_round(r, 8.0, top, shade(fill, 0.85), true);
+    } else {
+        let top = if hover && b.look == Look::Plain { Color(0xff232c3f) } else { fill };
+        scene.fill_round(r, 8.0, top, fill, true);
+        scene.stroke_round(r, 8.0, edge, 1.0);
+    }
     let (cx, cy) = layout::centre(r);
-    let label = text::ellipsize(&b.label, TEXT, r.w - 16.0);
-    scene.text(Point::new(cx, cy), label, Color(0xffffffff), TEXT, true);
+    bold(scene, Point::new(cx, cy), text::ellipsize(&b.label, 15.0, r.w - 20.0), ink, 15.0, true);
+}
+
+/// The pill on a plugin's card and detail panel: what is happening now, else the status.
+fn badge(p: &Plugin, m: Machine) -> (String, Color) {
+    let (label, colour) = match (&p.download, &p.install) {
+        (_, InstallState::Running) => ("Installing", CYAN),
+        (Download::Running { .. }, _) => return (format!("{:.0}%", p.progress() * 100.0), CYAN),
+        (_, InstallState::Failed(_)) | (Download::Failed { .. }, _) => ("Failed", ROSE),
+        _ if p.verified(m).is_some() => ("Ready", CYAN),
+        _ => match (p.status(), &p.latest) {
+            (Some(Status::UpdateAvailable), _) => ("Update", AMBER),
+            (Some(Status::UpToDate), _) => ("Up to date", GREEN),
+            (Some(Status::AheadOfRelease), _) => ("Newer", INDIGO),
+            (Some(Status::Unknown), _) => ("Installed", AMBER),
+            (_, Latest::Failed(_)) => ("Offline", ROSE),
+            (Some(Status::NotInstalled), _) => ("Get it", CYAN),
+            _ => ("Checking", SUBTLE),
+        },
+    };
+    (label.into(), colour)
 }
 
 impl GuiApp {
@@ -290,9 +427,9 @@ impl GuiApp {
         // scenario must not label every button "No installer for this system").
         let machine = work.as_ref().map(|w| w.machine).unwrap_or_else(Machine::current);
         GuiApp {
-            ui: build_ui(),
             buttons: build_buttons(),
             hover: None,
+            hover_card: None,
             plugins,
             manager,
             selected: 0,
@@ -308,28 +445,39 @@ impl GuiApp {
             remove_one_armed: None,
             removing: false,
             last_check: std::time::Instant::now(),
+            phase: 0.0,
             view_scale: 1.0,
             view_offset: (0.0, 0.0),
         }
     }
 
-    /// Whether the site should be asked again: every half hour while the window is open, and not
-    /// while something is downloading, installing or being checked.
-    fn recheck_due(&self) -> bool {
-        const EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
-        let busy = self.removing
+    /// Whether something is downloading, installing, removing or being checked.
+    fn busy(&self) -> bool {
+        self.removing
             || self.bulk_current.is_some()
             || !self.bulk.is_empty()
             || matches!(self.manager.download, Download::Running { .. })
             || self.plugins.iter().any(|p| {
                 matches!(p.latest, Latest::Checking) || matches!(p.download, Download::Running { .. }) || matches!(p.install, InstallState::Running)
-            });
-        self.work.as_ref().is_some_and(|w| w.index.is_some()) && !busy && self.last_check.elapsed() >= EVERY
+            })
+    }
+
+    /// Whether the site should be asked again: every half hour while the window is open, and not
+    /// while the window is busy.
+    fn recheck_due(&self) -> bool {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+        self.work.as_ref().is_some_and(|w| w.index.is_some()) && !self.busy() && self.last_check.elapsed() >= EVERY
     }
 
     /// Checks every plugin and the manager's own repository again.
     pub fn check_all(&mut self) {
-        let Some(work) = self.work.clone() else { return };
+        // A new round: its checks share one fresh read of the site's index.
+        let Some(work) = self.work.as_mut().map(|w| {
+            w.round = Default::default();
+            w.clone()
+        }) else {
+            return;
+        };
         for (idx, p) in self.plugins.iter_mut().enumerate() {
             p.latest = Latest::Checking;
             tasks::check_plugin(&work, idx, &p.name, &p.repo, &p.bundle);
@@ -374,6 +522,12 @@ impl GuiApp {
         }
     }
 
+    fn set_look(&mut self, widget: u32, look: Look) {
+        if let Some(b) = self.buttons.iter_mut().find(|b| b.id == widget) {
+            b.look = look;
+        }
+    }
+
     fn button_at(&self, x: f32, y: f32) -> Option<u32> {
         let p = Point::new(x, y);
         self.buttons.iter().find(|b| b.rect.contains(p)).map(|b| b.id)
@@ -388,67 +542,34 @@ impl GuiApp {
         self.plugins.get(self.selected)
     }
 
-    /// The tree, top to bottom: each plugin, then its modern and legacy builds.
-    fn rows(&self) -> Vec<Row> {
-        (0..self.plugins.len())
-            .flat_map(|i| [Row::Plugin(i), Row::Build { plugin: i, modern: true }, Row::Build { plugin: i, modern: false }])
-            .collect()
-    }
-
-    fn row_height(row: Row) -> f32 {
-        match row {
-            Row::Plugin(_) => layout::PLUGIN_ROW,
-            Row::Build { .. } => layout::BUILD_ROW,
-        }
-    }
-
     fn content_height(&self) -> f32 {
-        self.rows().iter().map(|r| Self::row_height(*r)).sum()
+        layout::CARD_SPAN * self.plugins.len() as f32
     }
 
-    /// The tree row under a point in the list, if any.
-    fn row_at(&self, x: f32, y: f32) -> Option<Row> {
-        if !layout::LIST.contains(Point::new(x, y)) {
+    /// How far the list scrolls: until the last card sits just above the list's bottom edge.
+    fn max_scroll(&self) -> f32 {
+        (self.content_height() - layout::LIST.h + 16.0).max(0.0)
+    }
+
+    /// The plugin whose card (or the gap below it) is under a point in the list, if any.
+    fn row_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !layout::LIST.contains(Point::new(x, y)) || y < layout::TREE_TOP - self.scroll {
             return None;
         }
-        let mut top = layout::TREE_TOP - self.scroll;
-        for row in self.rows() {
-            let h = Self::row_height(row);
-            if y >= top && y < top + h {
-                return Some(row);
-            }
-            top += h;
-        }
-        None
+        let i = ((y - layout::TREE_TOP + self.scroll) / layout::CARD_SPAN) as usize;
+        (i < self.plugins.len()).then_some(i)
     }
 
-    /// Pushes the current state into the widgets.
+    /// Pushes the current state into the buttons' labels and looks.
     fn refresh(&mut self) {
         let m = self.machine;
-        let lit_colour = match self.selected_plugin().and_then(|p| p.status()) {
-            Some(Status::UpToDate) | Some(Status::AheadOfRelease) => (true, GREEN),
-            Some(Status::UpdateAvailable) | Some(Status::Unknown) => (true, AMBER),
-            Some(Status::NotInstalled) => (true, MUTED),
-            None => (false, GREY),
-        };
-        if let Some(Kind::Lamp { colour, lit }) = self.ui.kind_mut(id::LAMP) {
-            *colour = lit_colour.1;
-            *lit = lit_colour.0;
-        }
-        let progress = self.selected_plugin().map(|p| p.progress()).unwrap_or(0.0);
-        if let Some(Kind::Bar { value, .. }) = self.ui.kind_mut(id::BAR) {
-            *value = progress;
-        }
-        let action = match self.selected_plugin() {
-            Some(p) => p.action(m).label,
-            None => String::new(),
-        };
-        self.set_label(id::ACTION, action);
-        self.set_label(id::MANAGER, self.manager.action(m).label);
-        let failed = matches!(self.manager.latest, Latest::Failed(_));
-        if let Some(b) = self.buttons.iter_mut().find(|b| b.id == id::MANAGER) {
-            b.colour = if failed { Color(0xff5a5a5a) } else { Color(0xff2f6fc4) };
-        }
+        let action = self.selected_plugin().map(|p| p.action(m));
+        let live = |a: ButtonAction, look| if a == ButtonAction::None { Look::Off } else { look };
+        self.set_look(id::ACTION, live(action.as_ref().map_or(ButtonAction::None, |a| a.action), Look::Primary));
+        self.set_label(id::ACTION, action.map(|a| a.label).unwrap_or_default());
+        let manager = self.manager.action(m);
+        self.set_look(id::MANAGER, live(manager.action, Look::Primary));
+        self.set_label(id::MANAGER, manager.label);
 
         let checking = self.plugins.iter().any(|p| matches!(p.latest, Latest::Checking));
         self.set_label(id::CHECK, if checking { "Checking...".into() } else { "Check now".into() });
@@ -462,6 +583,8 @@ impl GuiApp {
             format!("Update all ({pending})")
         };
         self.set_label(id::UPDATE_ALL, update_label);
+        let bulk = pending > 0 || !self.bulk.is_empty() || self.bulk_current.is_some();
+        self.set_look(id::UPDATE_ALL, if bulk { Look::Go } else { Look::Off });
 
         let machine = self.machine;
         let installed = self.plugins.iter().filter(|p| !p.bundle_paths().is_empty() && p.installer(machine).is_some()).count();
@@ -473,6 +596,12 @@ impl GuiApp {
             "Remove all".into()
         };
         self.set_label(id::REMOVE_ALL, remove_label);
+        let removal = |installed: bool, armed: bool| match (installed, armed) {
+            (false, _) => Look::Off,
+            (true, true) => Look::Armed,
+            (true, false) => Look::Danger,
+        };
+        self.set_look(id::REMOVE_ALL, removal(installed > 0 && !self.removing, self.remove_armed));
 
         let selected_installed = self.selected_plugin().is_some_and(|p| !p.bundle_paths().is_empty());
         let remove_one_label = if self.removing {
@@ -485,9 +614,7 @@ impl GuiApp {
             "Remove selected".into()
         };
         self.set_label(id::REMOVE_ONE, remove_one_label);
-        if let Some(b) = self.buttons.iter_mut().find(|b| b.id == id::REMOVE_ONE) {
-            b.colour = if selected_installed { Color(0xffb8413a) } else { Color(0xff5a5a5a) };
-        }
+        self.set_look(id::REMOVE_ONE, removal(selected_installed && !self.removing, self.remove_one_armed == Some(self.selected)));
     }
 
     /// Plugins with an update or install that Update all can do now.
@@ -585,11 +712,23 @@ impl GuiApp {
                     Err(e) => self.status = format!("Removal failed: {e}"),
                 }
             }
-            Msg::Downloaded { target, asset, result } => {
+            Msg::Downloaded { target, asset, version, result } => {
+                let m = self.machine;
+                let (release, installer) = match target {
+                    Target::Plugin(i) => (self.plugins[i].release(), self.plugins[i].installer(m)),
+                    Target::Manager => (self.manager.release(), self.manager.installer(m)),
+                };
                 let outcome = match result {
                     Ok(path) => {
-                        self.status = format!("Downloaded and checked {asset}.");
-                        Download::Verified { asset, path }
+                        let verified = Download::Verified { asset: asset.clone(), version, path };
+                        if crate::model::is_current(&verified, release, installer) {
+                            self.status = format!("Downloaded and checked {asset}.");
+                            verified
+                        } else {
+                            // A check found another release while this one downloaded.
+                            self.status = "The release changed during the download. Download it again.".into();
+                            Download::Idle
+                        }
                     }
                     Err(reason) => {
                         self.status = format!("Download of {asset} failed: {reason}");
@@ -631,12 +770,12 @@ impl GuiApp {
             return false;
         }
         let has_archive = p.archive(m).is_some();
-        match (&p.download, &p.install) {
-            (Download::Verified { .. }, InstallState::Idle) if has_archive => {
+        match (p.verified(m), &p.install) {
+            (Some(_), InstallState::Idle) if has_archive => {
                 self.start_install(idx);
                 true
             }
-            (Download::Verified { .. }, _) => {
+            (Some(_), _) => {
                 // A PKG, DMG or setup file is opened by hand; Update all stops at the verified file.
                 self.bulk_current = None;
                 true
@@ -708,7 +847,7 @@ impl GuiApp {
                     ButtonAction::None => {}
                     ButtonAction::Download => {
                         if let Some(r) = release {
-                            let installer = r.installer(self.machine.platform, self.machine.cpu).cloned();
+                            let installer = self.manager.installer(self.machine).cloned();
                             self.start_download(Target::Manager, &r.repo, &r.version, installer);
                         }
                     }
@@ -748,7 +887,7 @@ impl GuiApp {
         if !self.remove_armed {
             self.remove_armed = true;
             let skipped = if kept_names.is_empty() { String::new() } else { format!(" Kept (no published installer): {}.", kept_names.join(", ")) };
-            self.status = format!("Press Remove all again to delete {} plugin folder(s) from the system folders.{skipped}", paths.len());
+            self.status = format!("Press Remove all again to delete {} plugin folder(s) from the plug-in folders.{skipped}", paths.len());
             return;
         }
         self.remove_armed = false;
@@ -766,7 +905,7 @@ impl GuiApp {
     }
 
     /// Remove selected: the first press arms it and names the plugin, the second removes that
-    /// plugin's bundle folders from the system folders, after the administrator prompt.
+    /// plugin's bundle folders, after the administrator prompt where one is needed.
     fn remove_selected(&mut self) {
         if self.removing {
             return;
@@ -784,7 +923,7 @@ impl GuiApp {
         if self.remove_one_armed != Some(self.selected) {
             self.remove_one_armed = Some(self.selected);
             let warning = if reinstallable { String::new() } else { " It has no published installer for this system, so it cannot be reinstalled from here.".into() };
-            self.status = format!("Press Remove selected again to delete {} {name} folder(s) from the system folders.{warning}", paths.len());
+            self.status = format!("Press Remove selected again to delete {} {name} folder(s) from the plug-in folders.{warning}", paths.len());
             return;
         }
         self.remove_one_armed = None;
@@ -819,10 +958,9 @@ impl GuiApp {
         let m = self.machine;
         let Some(p) = self.plugins.get(idx) else { return };
         let Some(archive) = p.archive(m).cloned() else { return };
-        let path = match &p.download {
-            Download::Verified { path, .. } => path.clone(),
-            _ => return,
-        };
+        // Only the file verified for this release's archive, never one left from an earlier release.
+        let Some(path) = p.verified(m).cloned() else { return };
+        let Some(version) = p.release().map(|r| r.version.clone()) else { return };
         let root = match &self.work {
             Some(w) => w.install_root.clone(),
             None => crate::install::system_root(m.platform),
@@ -850,19 +988,19 @@ impl GuiApp {
         if archive.kind == ogpm_manifest::Kind::Pkg {
             tasks::install_pkg(&work, idx, path);
         } else {
-            tasks::install_archive(&work, idx, path, archive.installs.clone());
+            tasks::install_archive(&work, idx, path, archive.installs.clone(), version);
         }
     }
 
     fn open_download(&mut self, target: Target) {
         let (path, kind) = match target {
-            Target::Plugin(i) => match &self.plugins[i].download {
-                Download::Verified { path, .. } => (path.clone(), self.plugins[i].installer(self.machine).map(|a| a.kind)),
-                _ => return,
+            Target::Plugin(i) => match self.plugins[i].verified(self.machine) {
+                Some(path) => (path.clone(), self.plugins[i].installer(self.machine).map(|a| a.kind)),
+                None => return,
             },
-            Target::Manager => match &self.manager.download {
-                Download::Verified { path, .. } => (path.clone(), self.manager.release().and_then(|r| r.installer(self.machine.platform, self.machine.cpu)).map(|a| a.kind)),
-                _ => return,
+            Target::Manager => match self.manager.verified(self.machine) {
+                Some(path) => (path.clone(), self.manager.installer(self.machine).map(|a| a.kind)),
+                None => return,
             },
         };
         let command = match kind.and_then(|k| handoff::open_installer(&path, k, self.machine)) {
@@ -879,66 +1017,343 @@ impl GuiApp {
         }
     }
 
-    /// Draws the tree rows that fit in the list, one plugin with its two builds at a time.
-    fn paint_tree(&self, scene: &mut Scene) {
-        let inner = Rect::new(layout::LIST.x, layout::LIST.y, layout::LIST.w, layout::LIST.h);
-        scene.clip_round(inner, 6.0);
-        let mut top = layout::TREE_TOP - self.scroll;
+    /// Draws the plugin cards that fit in the list, and the scroll bar.
+    fn paint_list(&self, scene: &mut Scene) {
+        let r = layout::LIST;
+        panel(scene, r);
+        scene.clip_round(r, 12.0);
+        let m = self.machine;
         for (i, p) in self.plugins.iter().enumerate() {
+            let card = Rect::new(r.x + 8.0, layout::TREE_TOP - self.scroll + layout::CARD_SPAN * i as f32, r.w - 22.0, layout::CARD_H);
+            if card.bottom() < r.y || card.y > r.bottom() {
+                continue;
+            }
+            let colour = accent(i);
             let selected = i == self.selected;
-            let row_h = layout::PLUGIN_ROW;
-            if selected {
-                scene.fill_round(Rect::new(layout::LIST.x + 6.0, top - 2.0, layout::LIST.w - 12.0, row_h), 4.0, Color(0x3339f2ff), Color(0x1139f2ff), true);
-            }
-            let name = match p.release() {
-                Some(r) => format!("{}  {}", p.name, r.version),
-                None => p.name.clone(),
+            let (fill, edge) = if selected {
+                (RAISED, alpha(colour, 0xa0))
+            } else if self.hover_card == Some(i) {
+                (Color(0xff181f2d), EDGE_STRONG)
+            } else {
+                (SURFACE, EDGE)
             };
-            let colour = if selected { INK } else { MUTED };
-            scene.text(Point::new(layout::LIST.x + PAD, top + row_h / 2.0), text::ellipsize(&name, TEXT, layout::LIST.w - 2.0 * PAD), colour, TEXT, false);
-            top += row_h;
-            for modern in [true, false] {
-                let builds = p.builds(self.machine);
-                let build = builds.iter().find(|b| b.modern == modern);
-                let (label, colour) = match build {
-                    Some(b) if b.runnable && modern => ("Modern".to_string(), CYAN),
-                    Some(b) if b.runnable => (
-                        match &b.min_os {
-                            Some(v) => format!("Legacy from {v}"),
-                            None => "Legacy".to_string(),
-                        },
-                        ACID,
-                    ),
-                    Some(_) if modern => ("Modern, needs a newer system".to_string(), GREY),
-                    Some(b) => (
-                        format!("Legacy needs {}", b.min_os.as_ref().map(|v| v.to_string()).unwrap_or_default()),
-                        GREY,
-                    ),
-                    None => (format!("{} not published", if modern { "Modern" } else { "Legacy" }), GREY),
-                };
-                scene.text(Point::new(layout::LIST.x + 2.0 * PAD, top + layout::BUILD_ROW / 2.0), text::ellipsize(&label, TEXT, layout::LIST.w - 3.0 * PAD), colour, TEXT, false);
-                top += layout::BUILD_ROW;
+            scene.fill_round(card, 10.0, fill, shade(fill, 0.9), true);
+            scene.stroke_round(card, 10.0, edge, 1.0);
+            if selected {
+                scene.fill_round(Rect::new(card.x, card.y + 14.0, 3.0, card.h - 28.0), 1.5, colour, colour, true);
             }
+            avatar(scene, Point::new(card.x + 34.0, card.y + card.h / 2.0), 40.0, colour, &p.name);
+            let (label, tint) = badge(p, m);
+            let pw = pill_width(&label);
+            pill(scene, Point::new(card.right() - 12.0 - pw, card.y + card.h / 2.0), &label, tint);
+            let room = card.w - 84.0 - pw;
+            let name_colour = if selected { INK } else { Color(0xffd5dbe5) };
+            bold(scene, Point::new(card.x + 64.0, card.y + 23.0), text::ellipsize(&p.name, 17.0, room), name_colour, 17.0, false);
+            let row = p.list_row();
+            let line = capitalise(row.strip_prefix(p.name.as_str()).unwrap_or(&row).trim_start());
+            scene.text(Point::new(card.x + 64.0, card.y + 44.0), text::ellipsize(&line, SMALL, room), MUTED, SMALL, false);
+            if matches!(p.download, Download::Running { .. }) {
+                progress(scene, Rect::new(card.x + 64.0, card.bottom() - 8.0, card.w - 76.0, 3.0), p.progress());
+            }
+        }
+        let content = self.content_height();
+        if content > r.h {
+            let h = r.h * r.h / content;
+            let y = r.y + (r.h - h) * self.scroll / self.max_scroll();
+            scene.fill_round(Rect::new(r.right() - 9.0, y + 4.0, 4.0, h - 8.0), 2.0, EDGE_STRONG, EDGE_STRONG, true);
         }
         scene.pop_clip();
     }
 
     fn paint_detail(&self, scene: &mut Scene) {
         let r = layout::DETAIL;
-        scene.clip_round(r, 6.0);
-        let body = self.text(id::DETAIL).unwrap_or_else(|| "No plugins in the catalogue.".into());
+        panel(scene, r);
+        let Some(p) = self.selected_plugin() else {
+            scene.text(Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0), "No plugins in the catalogue.", MUTED, TEXT, true);
+            return;
+        };
+        let m = self.machine;
+        let colour = accent(self.selected);
+        let x0 = r.x + 20.0;
+        scene.clip_round(r, 12.0);
+        // The plugin's screenshot across the top, or its colour when there is none, fading into the panel.
+        let banner = Rect::new(r.x, r.y, r.w, BANNER_H);
+        match preview(&p.name) {
+            Some(runs) => {
+                scene.clip_round(banner, 0.0);
+                for run in runs {
+                    // Half a point of overlap, so no seams show at fractional scales.
+                    scene.fill_rect(Rect::new(r.x + run.x, r.y + run.y, run.w + 0.5, 1.5), run.left, run.right, false);
+                }
+                scene.pop_clip();
+            }
+            None => scene.fill_rect(banner, alpha(colour, 0x38), alpha(colour, 0x10), true),
+        }
+        scene.fill_rect(Rect::new(r.x, r.y + 56.0, r.w, BANNER_H - 55.0), alpha(SURFACE, 0), SURFACE, true);
+        let (label, tint) = badge(p, m);
+        let pw = pill_width(&label);
+        let pill_at = Point::new(r.right() - 16.0 - pw, r.y + 24.0);
+        // A dark seat, so the pill reads on any screenshot.
+        scene.fill_round(Rect::new(pill_at.x, pill_at.y - 11.0, pw, 22.0), 11.0, alpha(BG, 0xd8), alpha(BG, 0xd8), true);
+        pill(scene, pill_at, &label, tint);
+        avatar(scene, Point::new(x0 + 20.0, r.y + 102.0), 40.0, colour, &p.name);
+        let name = text::ellipsize(&p.name, 26.0, r.w - 92.0);
+        bold(scene, Point::new(x0 + 53.0, r.y + 95.0), name.clone(), BG, 26.0, false);
+        bold(scene, Point::new(x0 + 52.0, r.y + 94.0), name, INK, 26.0, false);
+        let released = p.release().and_then(|rel| rel.published_at.as_deref()).and_then(|d| d.get(..10));
+        let subtitle = match released {
+            Some(day) => format!("github.com/{}  \u{b7}  released {day}", p.repo),
+            None => format!("github.com/{}", p.repo),
+        };
+        scene.text(Point::new(x0 + 52.0, r.y + 117.0), text::ellipsize(&subtitle, 13.0, r.w - 92.0), MUTED, 13.0, false);
+
+        // Installed and latest in value windows with an arrow between, then the two builds as lamps.
+        let y = r.y + 158.0;
+        let (installed, installed_colour) = match (&p.installed, p.status()) {
+            (None, _) => ("...".to_string(), SUBTLE),
+            (Some(i), _) if !i.is_installed() => ("None".to_string(), SUBTLE),
+            (Some(i), status) => (
+                i.version().map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                if matches!(status, Some(Status::UpdateAvailable | Status::Unknown)) { AMBER } else { GREEN },
+            ),
+        };
+        readout(scene, Rect::new(x0, y, 116.0, 40.0), "Installed", &installed, installed_colour);
+        let formats: Vec<&str> = p.installed.as_ref().map(|i| i.formats().iter().map(|f| f.label()).collect()).unwrap_or_default();
+        // Under both value windows: as many formats as are installed.
+        scene.text(Point::new(x0 + 2.0, y + 54.0), text::ellipsize(&formats.join("  \u{b7}  "), 13.0, 270.0), SUBTLE, 13.0, false);
+        let (ax, ay) = (x0 + 124.0, y + 20.0);
+        scene.line(Point::new(ax, ay), Point::new(ax + 12.0, ay), SUBTLE, 2.0);
+        scene.fill_poly(vec![Point::new(ax + 19.0, ay), Point::new(ax + 11.0, ay - 5.0), Point::new(ax + 11.0, ay + 5.0)], SUBTLE, SUBTLE);
+        let latest = match &p.latest {
+            Latest::Ready(rel) => rel.version.to_string(),
+            Latest::Failed(_) => "--".into(),
+            _ => "...".into(),
+        };
+        readout(scene, Rect::new(x0 + 150.0, y, 116.0, 40.0), "Latest", &latest, CYAN);
+        let bx = x0 + 290.0;
+        caps(scene, Point::new(bx + 2.0, y - 12.0), "Builds", SUBTLE, CAPS);
+        let builds = p.builds(m);
+        for (k, modern) in [true, false].into_iter().enumerate() {
+            let by = y + 9.0 + k as f32 * 22.0;
+            let (lamp, lit, note) = match builds.iter().find(|b| b.modern == modern) {
+                Some(b) if b.runnable => (
+                    if modern { CYAN } else { AMBER },
+                    true,
+                    match &b.min_os {
+                        Some(v) if !modern => format!("from {v}"),
+                        _ => "runs here".to_string(),
+                    },
+                ),
+                Some(b) => (ROSE, false, b.min_os.as_ref().map(|v| format!("needs {v}")).unwrap_or_else(|| "needs a newer system".into())),
+                None => (SUBTLE, false, "not published".into()),
+            };
+            led(scene, Point::new(bx + 6.0, by), lamp, if lit { 1.0 } else { 0.0 });
+            let w = caps(scene, Point::new(bx + 18.0, by), if modern { "Modern" } else { "Legacy" }, if lit { INK } else { SUBTLE }, CAPS);
+            scene.text(Point::new(bx + 26.0 + w, by), text::ellipsize(&note, 13.0, r.right() - 16.0 - bx - 26.0 - w), MUTED, 13.0, false);
+        }
+
+        let mut y = r.y + 240.0;
+        if let Latest::Failed(e) = &p.latest {
+            scene.text(Point::new(x0, y), text::ellipsize(&format!("Could not check: {e}"), SMALL, r.w - 40.0), ROSE, SMALL, false);
+            y += 26.0;
+        }
+
+        // The release notes, from the detail text the tests read too.
+        let detail = p.detail(m);
+        let notes_bottom = r.y + 364.0;
         let lh = text::line_height(TEXT);
-        let width = r.w - 2.0 * PAD - 30.0;
-        let mut y = r.y + PAD + lh / 2.0;
-        for line in body.lines() {
-            let colour = if line.starts_with("- ") { CYAN } else if line.starts_with("Status:") { AMBER } else { INK };
-            for wrapped in text::wrap(line, TEXT, width) {
-                scene.text(Point::new(r.x + PAD, y), wrapped, colour, TEXT, false);
+        let mut installer_line = None;
+        scene.clip_round(Rect::new(r.x, y - 14.0, r.w, notes_bottom - y + 14.0), 0.0);
+        let lines: Vec<&str> = detail.lines().skip(5).collect();
+        for (k, &line) in lines.iter().enumerate() {
+            if line.starts_with("Installer:") || line.starts_with("No installer") {
+                installer_line = Some(line);
+            } else if y > notes_bottom {
+                // Past the area: keep reading only for the installer line.
+            } else if line.is_empty() {
+                y += 6.0;
+            } else if let Some(note) = line.strip_prefix("- ") {
+                scene.fill_ellipse_solid(Scene::ellipse_at(Point::new(x0 + 4.0, y), 3.0), colour);
+                for wrapped in text::wrap(note, TEXT, r.w - 60.0) {
+                    scene.text(Point::new(x0 + 16.0, y), wrapped, Color(0xffd5dbe5), TEXT, false);
+                    y += lh;
+                }
+            } else if line.ends_with(':') {
+                // A heading with no notes under it (the check failed) is left out.
+                if !lines.get(k + 1).is_some_and(|next| !next.is_empty()) {
+                    continue;
+                }
+                section(scene, Point::new(x0, y), line.trim_end_matches(':'), colour);
+                y += 26.0;
+            } else if line.starts_with(|c: char| c.is_ascii_digit()) {
+                pill(scene, Point::new(x0, y + 2.0), line, INDIGO);
+                y += 28.0;
+            } else {
+                scene.text(Point::new(x0, y), line, SUBTLE, TEXT, false);
                 y += lh;
             }
         }
         scene.pop_clip();
+        if y > notes_bottom {
+            // Notes that run past the area fade out into the panel.
+            let under = Color(0xff11161f);
+            scene.fill_rect(Rect::new(r.x + 1.0, notes_bottom - 22.0, r.w - 2.0, 24.0), alpha(under, 0), under, true);
+        }
+
+        if let Some(line) = installer_line {
+            scene.text(Point::new(x0, r.y + 384.0), text::ellipsize(line, 13.0, r.w - 40.0), SUBTLE, 13.0, false);
+        }
+        if matches!(p.download, Download::Running { .. }) {
+            progress(scene, layout::BAR, p.progress());
+        }
+        scene.pop_clip();
     }
+
+    fn paint_header(&self, scene: &mut Scene) {
+        let w = WIDTH as f32;
+        scene.fill_rect(Rect::new(0.0, 0.0, w, layout::HEADER_H), Color(0xe6131823), Color(0xe60e121b), true);
+        scene.line(Point::new(0.0, layout::HEADER_H - 0.5), Point::new(w, layout::HEADER_H - 0.5), EDGE, 1.0);
+        paint_logo(scene, Point::new(26.0, 20.0), 44.0);
+        caps(scene, Point::new(84.0, 30.0), "OpenGrid", CYAN, 12.0);
+        bold(scene, Point::new(84.0, 56.0), "Plugin Manager", INK, 26.0, false);
+        let line = text::ellipsize(&self.manager.status_line(), 13.0, 420.0);
+        scene.text(Point::new(layout::MANAGER.right() - text::width(&line, 13.0), 68.0), line, SUBTLE, 13.0, false);
+    }
+
+    /// The counts left of Check now and Update all, as big numbers with labels.
+    fn paint_counts(&self, scene: &mut Scene) {
+        let count = |want: &dyn Fn(Status) -> bool| self.plugins.iter().filter(|p| p.status().is_some_and(want)).count();
+        let updates = count(&|s| s == Status::UpdateAvailable);
+        let installed = count(&|s| s != Status::NotInstalled);
+        let plural = |n: usize, one: &'static str, many: &'static str| if n == 1 { one } else { many };
+        let mut x = 26.0;
+        for (n, label, colour) in [
+            (self.plugins.len(), plural(self.plugins.len(), "Plugin", "Plugins"), INK),
+            (updates, plural(updates, "Update", "Updates"), if updates > 0 { AMBER } else { SUBTLE }),
+            (installed, "Installed", GREEN),
+        ] {
+            let s = n.to_string();
+            bold(scene, Point::new(x, 120.0), s.clone(), colour, 28.0, false);
+            x += text::width(&s, 28.0) + 8.0;
+            x += caps(scene, Point::new(x, 122.0), label, MUTED, CAPS) + 30.0;
+        }
+    }
+
+    /// The status display, like the plugins' value windows, with an LED that pulses while work runs.
+    fn paint_status(&self, scene: &mut Scene) {
+        let r = layout::STATUS;
+        scene.fill_round(r, 8.0, BG, Color(0xff0a0d14), true);
+        scene.stroke_round(r, 8.0, EDGE_STRONG, 1.0);
+        let busy = self.busy();
+        let colour = if self.status.contains("failed") { ROSE } else if busy { CYAN } else { GREEN };
+        let glow = if busy { 0.6 + 0.4 * (self.phase * 6.0).sin() } else { 0.7 };
+        let cy = r.y + r.h / 2.0;
+        led(scene, Point::new(r.x + 22.0, cy), colour, glow);
+        let s = if self.status.is_empty() { "Ready." } else { &self.status };
+        scene.text(Point::new(r.x + 40.0, cy), text::ellipsize(s, 15.0, r.w - 54.0), INK, 15.0, false);
+
+        let w = WIDTH as f32;
+        caps(scene, Point::new(26.0, layout::FOOTER_Y), "OpenGrid  /  Plugin Manager", SUBTLE, 10.0);
+        let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
+        caps(scene, Point::new(w - 26.0 - caps_width(&version, 10.0), layout::FOOTER_Y), &version, SUBTLE, 10.0);
+    }
+}
+
+/// The banner screenshots: one binary PPM per plugin name, made by scripts/make_previews.py at the
+/// banner's size in points (the detail panel's width by `BANNER_H`).
+const PREVIEWS: &[u8] = include_bytes!("../resources/previews.zip");
+const BANNER_H: f32 = 128.0;
+
+/// A stretch of one banner row, `w` points from `x`, shading from `left` to `right`. The toolkit
+/// has no image command, so a screenshot is drawn as these.
+struct Run {
+    x: f32,
+    y: f32,
+    w: f32,
+    left: Color,
+    right: Color,
+}
+
+/// The banner of a catalogue plugin, decoded on first use. None for plugins without a screenshot.
+fn preview(name: &str) -> Option<&'static [Run]> {
+    static ALL: std::sync::OnceLock<Vec<(String, Vec<Run>)>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(PREVIEWS)) else { return Vec::new() };
+        (0..zip.len())
+            .filter_map(|i| {
+                let mut file = zip.by_index(i).ok()?;
+                let name = file.name().strip_suffix(".ppm")?.to_string();
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
+                Some((name, runs(&bytes)?))
+            })
+            .collect()
+    });
+    all.iter().find(|(n, _)| n == name).map(|(_, r)| r.as_slice())
+}
+
+/// Splits a binary PPM (P6, 8 bits) into runs: a run grows while a straight shade from its first
+/// pixel to its last stays within a few levels of every pixel between.
+fn runs(ppm: &[u8]) -> Option<Vec<Run>> {
+    const TOLERANCE: i32 = 12;
+    const LONGEST: usize = 48;
+    let mut fields = Vec::new();
+    let mut at = 0;
+    while fields.len() < 4 {
+        while ppm.get(at)?.is_ascii_whitespace() {
+            at += 1;
+        }
+        let start = at;
+        while !ppm.get(at)?.is_ascii_whitespace() {
+            at += 1;
+        }
+        fields.push(std::str::from_utf8(&ppm[start..at]).ok()?);
+    }
+    let (w, h): (usize, usize) = (fields[1].parse().ok()?, fields[2].parse().ok()?);
+    if fields[0] != "P6" || fields[3] != "255" {
+        return None;
+    }
+    let px = ppm.get(at + 1..at + 1 + w * h * 3)?;
+    let rgb = |x: usize, y: usize| {
+        let i = (y * w + x) * 3;
+        [px[i] as i32, px[i + 1] as i32, px[i + 2] as i32]
+    };
+    let colour = |c: [i32; 3]| Color(0xff00_0000 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32);
+    let mut out = Vec::new();
+    for y in 0..h {
+        let mut x0 = 0;
+        while x0 < w {
+            let a = rgb(x0, y);
+            let mut end = x0;
+            while end + 1 < w && end + 1 - x0 < LONGEST {
+                let b = rgb(end + 1, y);
+                let n = (end + 1 - x0) as i32;
+                let fits = (1..n).all(|k| {
+                    let c = rgb(x0 + k as usize, y);
+                    (0..3).all(|ch| (a[ch] + (b[ch] - a[ch]) * k / n - c[ch]).abs() <= TOLERANCE)
+                });
+                if !fits {
+                    break;
+                }
+                end += 1;
+            }
+            out.push(Run { x: x0 as f32, y: y as f32, w: (end - x0 + 1) as f32, left: colour(a), right: colour(rgb(end, y)) });
+            x0 = end + 1;
+        }
+    }
+    Some(out)
+}
+
+fn capitalise(s: &str) -> String {
+    let mut chars = s.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// A thin download bar, cyan into indigo.
+fn progress(scene: &mut Scene, track: Rect, value: f32) {
+    scene.fill_round(track, track.h / 2.0, RAISED, RAISED, true);
+    let w = (track.w * value.clamp(0.0, 1.0)).max(track.h);
+    scene.fill_round(Rect::new(track.x, track.y, w, track.h), track.h / 2.0, CYAN, INDIGO, false);
 }
 
 /// The OpenGrid mark (opengrid-studio/assets/logos/opengrid-mark.svg) drawn at `size` pixels square.
@@ -989,28 +1404,32 @@ fn scale_cmd(cmd: Cmd, s: f32, dx: f32, dy: f32) -> Cmd {
     }
 }
 
-/// The background panels in base layout coordinates.
+/// The page: the site's dark navy, with the brand's grid, faint.
 fn paint_background(scene: &mut Scene) {
-    for r in [layout::LIST, layout::DETAIL] {
-        scene.fill_round(r, 4.0, Color(0xff121212), Color(0xff121212), true);
-        scene.stroke_round(r, 4.0, Color(0xff3a3a3a), 1.0);
+    let (w, h) = (WIDTH as f32, HEIGHT as f32);
+    scene.fill_rect(Rect::new(0.0, 0.0, w, h), BG_MAIN, BG, true);
+    let grid = Color(0x07ffffff);
+    for k in 1..WIDTH / 32 {
+        let x = k as f32 * 32.0;
+        scene.line(Point::new(x, 0.0), Point::new(x, h), grid, 1.0);
+    }
+    for k in 1..HEIGHT / 32 {
+        let y = k as f32 * 32.0;
+        scene.line(Point::new(0.0, y), Point::new(w, y), grid, 1.0);
     }
 }
 
 impl GuiApp {
-    fn paint_content(&mut self, scene: &mut Scene) {
+    fn paint_content(&self, scene: &mut Scene) {
         paint_background(scene);
-        paint_logo(scene, Point::new(28.0, 8.0), 34.0);
-        scene.text(Point::new(74.0, 40.0), "OpenGrid Plugin Manager", INK, 24.0, false);
-        scene.text(Point::new(28.0, 84.0), text::ellipsize(&self.manager.status_line(), TEXT, WIDTH as f32 - 56.0), MUTED, TEXT, false);
-        self.paint_tree(scene);
+        self.paint_header(scene);
+        self.paint_counts(scene);
+        self.paint_list(scene);
         self.paint_detail(scene);
-        self.ui.paint(scene);
+        self.paint_status(scene);
         for b in &self.buttons {
             paint_button(scene, b, self.hover == Some(b.id));
         }
-        let status = text::ellipsize(&self.status, TEXT, WIDTH as f32 - 48.0);
-        scene.text(Point::new(24.0, layout::STATUS_Y), status, INK, TEXT, false);
     }
 }
 
@@ -1039,7 +1458,7 @@ impl App for GuiApp {
             }
             other => other,
         };
-        if let Event::Tick { .. } = e {
+        if let Event::Tick { dt } = e {
             let mut changed = false;
             while let Ok(msg) = self.rx.try_recv() {
                 self.apply(msg);
@@ -1053,20 +1472,22 @@ impl App for GuiApp {
                 self.refresh();
                 changed = true;
             }
+            // The status LED pulses while work runs, redrawn about 20 times a second.
+            if self.busy() {
+                let frame = (self.phase * 20.0) as u32;
+                self.phase += dt;
+                changed |= (self.phase * 20.0) as u32 != frame;
+            }
             return changed;
         }
         if let Event::MouseWheel { x, y, dy } = e {
             if layout::LIST.contains(Point::new(x, y)) {
-                let max = (self.content_height() - layout::LIST.h + 24.0).max(0.0);
-                self.scroll = (self.scroll - dy * layout::BUILD_ROW).clamp(0.0, max);
+                self.scroll = (self.scroll - dy * 24.0).clamp(0.0, self.max_scroll());
                 return true;
             }
         }
         if let Event::MouseDown { x, y } = e {
-            if let Some(row) = self.row_at(x, y) {
-                let idx = match row {
-                    Row::Plugin(i) | Row::Build { plugin: i, .. } => i,
-                };
+            if let Some(idx) = self.row_at(x, y) {
                 self.selected = idx;
                 self.remove_one_armed = None;
                 self.refresh();
@@ -1074,9 +1495,9 @@ impl App for GuiApp {
             }
         }
         if let Event::MouseMove { x, y } = e {
-            let hover = self.button_at(x, y);
-            let changed = hover != self.hover;
-            self.hover = hover;
+            let hover = (self.button_at(x, y), self.row_at(x, y));
+            let changed = hover != (self.hover, self.hover_card);
+            (self.hover, self.hover_card) = hover;
             return changed;
         }
         if let Event::MouseDown { x, y } = e {
@@ -1091,8 +1512,7 @@ impl App for GuiApp {
                 return true;
             }
         }
-        let response = self.ui.event(e);
-        response.redraw
+        false
     }
 
     fn paint(&mut self, scene: &mut Scene, width: f32, height: f32) {
@@ -1104,7 +1524,7 @@ impl App for GuiApp {
         self.view_scale = s;
         self.view_offset = (dx, dy);
 
-        scene.fill_rect(Rect::new(0.0, 0.0, width, height), Color(0xff333333), Color(0xff333333), true);
+        scene.fill_rect(Rect::new(0.0, 0.0, width, height), BG, BG, true);
 
         if (s - 1.0).abs() < 1e-4 && dx == 0.0 && dy == 0.0 {
             self.paint_content(scene);
@@ -1114,6 +1534,32 @@ impl App for GuiApp {
             for cmd in base_scene.cmds {
                 scene.cmds.push(scale_cmd(cmd, s, dx, dy));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_smooth_shade_is_one_run_and_a_hard_edge_starts_another() {
+        let mut ppm = b"P6\n4 1\n255\n".to_vec();
+        ppm.extend_from_slice(&[0, 0, 0, 10, 10, 10, 20, 20, 20, 255, 0, 0]);
+        let runs = runs(&ppm).unwrap();
+        let spans: Vec<(f32, f32)> = runs.iter().map(|r| (r.x, r.w)).collect();
+        assert_eq!(spans, [(0.0, 3.0), (3.0, 1.0)]);
+        assert_eq!((runs[0].left, runs[0].right, runs[1].left), (Color(0xff000000), Color(0xff141414), Color(0xffff0000)));
+        assert!(super::runs(b"P6\n4 1\n255\n\0\0\0").is_none(), "short pixel data");
+    }
+
+    #[test]
+    fn every_catalogue_plugin_has_a_banner() {
+        let catalog = crate::model::parse_catalog(include_str!("../../catalog.json")).unwrap();
+        for entry in catalog {
+            let runs = preview(&entry.name).unwrap_or_else(|| panic!("no banner for {}", entry.name));
+            let covered: f32 = runs.iter().map(|r| r.w).sum();
+            assert_eq!(covered, layout::DETAIL.w * BANNER_H, "{}", entry.name);
         }
     }
 }

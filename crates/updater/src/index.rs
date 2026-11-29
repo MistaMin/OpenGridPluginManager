@@ -10,10 +10,23 @@ use serde::Deserialize;
 /// How many releases to read per plugin (the newest ones).
 pub const MAX_RELEASES: usize = 10;
 
+/// The parsed `index.json`. Read it once per check and pass it to [`discover`] and [`releases`].
 #[derive(Deserialize)]
-struct Index {
+pub struct Index {
     schema: u32,
     plugins: Vec<IndexPlugin>,
+}
+
+impl Index {
+    /// Reads and checks `<base>/index.json`.
+    pub fn fetch(client: &Client, base: &str) -> Result<Index, Error> {
+        let index_url = format!("{}/index.json", base.trim_end_matches('/'));
+        let index: Index = serde_json::from_str(&client.text(&index_url)?).map_err(|e| Error::Json(e.to_string()))?;
+        if index.schema != 1 {
+            return Err(Error::Json(format!("index schema {} is not supported", index.schema)));
+        }
+        Ok(index)
+    }
 }
 
 #[derive(Deserialize)]
@@ -32,12 +45,7 @@ pub struct Listed {
 
 /// Every plugin the index lists, so the app can show plugins published after it was built. A
 /// plugin whose newest manifest cannot be read is left out.
-pub fn discover(client: &Client, base: &str) -> Result<Vec<Listed>, Error> {
-    let index_url = format!("{}/index.json", base.trim_end_matches('/'));
-    let index: Index = serde_json::from_str(&client.text(&index_url)?).map_err(|e| Error::Json(e.to_string()))?;
-    if index.schema != 1 {
-        return Err(Error::Json(format!("index schema {} is not supported", index.schema)));
-    }
+pub fn discover(client: &Client, index: &Index) -> Vec<Listed> {
     let mut out = Vec::new();
     for p in &index.plugins {
         let Some(url) = p.manifests.first() else { continue };
@@ -47,7 +55,7 @@ pub fn discover(client: &Client, base: &str) -> Result<Vec<Listed>, Error> {
             out.push(Listed { repo: p.repo.clone(), name: m.plugin.clone(), bundle: bundle_name(m) });
         }
     }
-    Ok(out)
+    out
 }
 
 /// The file name, without its extension, of the first plug-in bundle a macOS archive installs.
@@ -63,12 +71,7 @@ fn bundle_name(m: &ogpm_manifest::manifest::ManifestV2) -> String {
 }
 
 /// The release list for `repo`, newest first, as the same model the GitHub path produces.
-pub fn releases(client: &Client, base: &str, repo: &str) -> Result<Vec<(RawRelease, Manifest)>, Error> {
-    let index_url = format!("{}/index.json", base.trim_end_matches('/'));
-    let index: Index = serde_json::from_str(&client.text(&index_url)?).map_err(|e| Error::Json(e.to_string()))?;
-    if index.schema != 1 {
-        return Err(Error::Json(format!("index schema {} is not supported", index.schema)));
-    }
+pub fn releases(client: &Client, index: &Index, repo: &str) -> Result<Vec<(RawRelease, Manifest)>, Error> {
     let plugin = index
         .plugins
         .iter()

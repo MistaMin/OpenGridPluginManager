@@ -7,10 +7,11 @@ use crate::model::Machine;
 use ogpm_manifest::{InstallEntry, Platform};
 use ogpm_manifest::{resolve, Asset, PluginRelease, Version};
 use ogpm_scan::{installation, Installation, Roots};
+use ogpm_updater::index::Index;
 use ogpm_updater::Client;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +27,8 @@ pub enum Msg {
     /// Plugins the site lists, read from its index.
     Discovered(Vec<ogpm_updater::index::Listed>),
     Progress { target: Target, done: u64, total: u64 },
-    Downloaded { target: Target, asset: String, result: Result<PathBuf, String> },
+    /// `asset` of release `version` finished downloading.
+    Downloaded { target: Target, asset: String, version: Version, result: Result<PathBuf, String> },
     Installed { idx: usize, result: Result<(), String> },
     Removed { result: Result<(), String> },
 }
@@ -35,15 +37,19 @@ pub enum Msg {
 pub fn channel_work(client: Arc<Client>, roots: Arc<Roots>, downloads: PathBuf, machine: Machine) -> (Work, std::sync::mpsc::Receiver<Msg>) {
     let (tx, rx) = std::sync::mpsc::channel();
     let install_root = install::system_root(machine.platform);
-    (Work { client, roots, downloads, machine, tx, install_root, elevate: true, index: None }, rx)
+    (Work { client, roots, downloads, machine, tx, install_root, elevate: true, index: None, round: Default::default() }, rx)
 }
 
 /// Installs the verified archive at `archive` into `work.install_root`. The archive's own folder
 /// holds the staged copy and the script, so a later install starts clean.
-pub fn install_archive(work: &Work, idx: usize, archive: PathBuf, installs: Vec<InstallEntry>) {
+pub fn install_archive(work: &Work, idx: usize, archive: PathBuf, installs: Vec<InstallEntry>, version: Version) {
     let work = work.clone();
     thread::spawn(move || {
-        let result = run_install(&work, &archive, &installs);
+        let result = run_install(&work, &archive, &installs).map(|dests| {
+            // Linux bundles carry no version, so the check reads it from this record. A record that
+            // cannot be written only leaves the version unknown.
+            let _ = ogpm_scan::record::remember(&record_path(&work), &dests, &version);
+        });
         let _ = work.tx.send(Msg::Installed { idx, result });
     });
 }
@@ -63,7 +69,13 @@ pub fn install_pkg(work: &Work, idx: usize, pkg: PathBuf) {
     });
 }
 
-fn run_install(work: &Work, archive: &Path, installs: &[InstallEntry]) -> Result<(), String> {
+/// Where the versions this manager installed are noted: beside the downloads folder.
+fn record_path(work: &Work) -> PathBuf {
+    ogpm_scan::record::path(work.downloads.parent().unwrap_or(&work.downloads))
+}
+
+/// Installs the archive and returns where each bundle went.
+fn run_install(work: &Work, archive: &Path, installs: &[InstallEntry]) -> Result<Vec<PathBuf>, String> {
     let folder = archive.parent().ok_or("the archive has no folder")?;
     // A new folder for every install. An earlier install on the real system root leaves a root-owned
     // staging folder behind, which this process may not clear, so reusing one name fails with
@@ -78,10 +90,12 @@ fn run_install(work: &Work, archive: &Path, installs: &[InstallEntry]) -> Result
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let staging = folder.join(format!("staged-{stamp}"));
     install::extract(archive, &staging)?;
+    let staging = install::archive_root(&staging, installs);
     let tops = install::top_level(&staging)?;
     let copies = install::plan(&staging, installs, &work.install_root)?;
     let (script, name) = match work.machine.platform {
         Platform::Windows => (install::windows_script(&staging, &copies, &tops, &work.install_root), "install.ps1"),
+        Platform::Linux => (install::linux_script(&copies), "install.sh"),
         _ => {
             let restart = work.install_root == Path::new("/");
             (install::mac_script(&staging, &copies, &tops, &work.install_root, restart), "install.sh")
@@ -89,7 +103,10 @@ fn run_install(work: &Work, archive: &Path, installs: &[InstallEntry]) -> Result
     };
     let script_path = folder.join(name);
     std::fs::write(&script_path, script).map_err(|e| format!("cannot write the install script: {e}"))?;
-    install::run(work.machine.platform, &script_path, work.elevate)
+    // Linux installs go into the user's own folders, so they need no password.
+    let elevate = work.elevate && work.machine.platform != Platform::Linux;
+    install::run(work.machine.platform, &script_path, elevate)?;
+    Ok(copies.into_iter().map(|c| c.dest).collect())
 }
 
 /// Everything a background job needs. Cheap to clone; the client and roots are shared.
@@ -106,20 +123,30 @@ pub struct Work {
     pub elevate: bool,
     /// Base address of a static release index. When set, releases come from there, not GitHub.
     pub index: Option<String>,
+    /// The index for the current check round, read by the first check that needs it and shared
+    /// by the rest. The window starts a new one for each round.
+    pub round: Arc<OnceLock<Result<Index, String>>>,
+}
+
+/// The site's index for this check round.
+fn site_index<'a>(work: &'a Work, base: &str) -> Result<&'a Index, String> {
+    work.round.get_or_init(|| Index::fetch(&work.client, base).map_err(|e| e.to_string())).as_ref().map_err(Clone::clone)
 }
 
 /// The latest release of `repo`, with its manifest and checksums, and the recent releases for the
 /// changes list. A history failure keeps the latest release and drops the list.
-fn fetch(client: &Client, repo: &str, index: Option<&str>) -> Result<(PluginRelease, Vec<PluginRelease>), String> {
-    if let Some(base) = index {
-        return fetch_index(client, base, repo);
+fn fetch(work: &Work, repo: &str) -> Result<(PluginRelease, Vec<PluginRelease>), String> {
+    let client: &Client = &work.client;
+    if let Some(base) = work.index.as_deref() {
+        return fetch_index(work, base, repo);
     }
     let mut raw = client.latest(repo).map_err(|e| e.to_string())?;
     let manifest = client.manifest(&raw).map_err(|e| e.to_string())?;
     client.fill_digests(&mut raw).map_err(|e| e.to_string())?;
     let latest = resolve(repo, &raw, manifest.as_ref()).map_err(|e| e.to_string())?;
     let history = match client.releases(repo, 10) {
-        Ok(list) => list.iter().filter_map(|r| resolve(repo, r, None).ok()).collect(),
+        // Each release with its own manifest, so manifest-only highlights reach the changes list.
+        Ok(list) => list.iter().filter_map(|r| resolve(repo, r, client.manifest(r).ok().flatten().as_ref()).ok()).collect(),
         Err(_) => Vec::new(),
     };
     Ok((latest, history))
@@ -127,8 +154,8 @@ fn fetch(client: &Client, repo: &str, index: Option<&str>) -> Result<(PluginRele
 
 /// Scans the installed copies of `name` and checks `repo` for its latest release.
 /// The same answer from a static index: the first manifest is the latest release.
-fn fetch_index(client: &Client, base: &str, repo: &str) -> Result<(PluginRelease, Vec<PluginRelease>), String> {
-    let list = ogpm_updater::index::releases(client, base, repo).map_err(|e| e.to_string())?;
+fn fetch_index(work: &Work, base: &str, repo: &str) -> Result<(PluginRelease, Vec<PluginRelease>), String> {
+    let list = ogpm_updater::index::releases(&work.client, site_index(work, base)?, repo).map_err(|e| e.to_string())?;
     let mut all = list.into_iter();
     let (raw, manifest) = all.next().ok_or("the index lists no releases for this plugin")?;
     let latest = resolve(repo, &raw, Some(&manifest)).map_err(|e| e.to_string())?;
@@ -143,8 +170,9 @@ pub fn check_plugin(work: &Work, idx: usize, name: &str, repo: &str, bundle: &st
     let name = name.to_string();
     let bundle = bundle.to_string();
     thread::spawn(move || {
-        let installed = installation(&work.roots, &name, &bundle);
-        let latest = fetch(&work.client, &repo, work.index.as_deref());
+        let mut installed = installation(&work.roots, &name, &bundle);
+        ogpm_scan::record::recall(&record_path(&work), &mut installed);
+        let latest = fetch(&work, &repo);
         let _ = work.tx.send(Msg::Checked { idx, installed, latest });
     });
 }
@@ -154,8 +182,8 @@ pub fn discover(work: &Work) {
     let Some(base) = work.index.clone() else { return };
     let work = work.clone();
     thread::spawn(move || {
-        if let Ok(list) = ogpm_updater::index::discover(&work.client, &base) {
-            let _ = work.tx.send(Msg::Discovered(list));
+        if let Ok(index) = site_index(&work, &base) {
+            let _ = work.tx.send(Msg::Discovered(ogpm_updater::index::discover(&work.client, index)));
         }
     });
 }
@@ -164,7 +192,7 @@ pub fn check_manager(work: &Work, repo: &str) {
     let work = work.clone();
     let repo = repo.to_string();
     thread::spawn(move || {
-        let result = fetch(&work.client, &repo, work.index.as_deref()).map(|(latest, _)| latest);
+        let result = fetch(&work, &repo).map(|(latest, _)| latest);
         let _ = work.tx.send(Msg::ManagerChecked(result));
     });
 }
@@ -183,7 +211,7 @@ pub fn download_path(downloads: &Path, repo: &str, tag: &str, file: &str) -> Pat
 /// has a checksum; this refuses without one anyway.
 pub fn download(work: &Work, target: Target, repo: &str, version: &Version, asset: &Asset) {
     let Some(sha) = asset.sha256.clone() else {
-        let _ = work.tx.send(Msg::Downloaded { target, asset: asset.name.clone(), result: Err("no checksum to verify against".into()) });
+        let _ = work.tx.send(Msg::Downloaded { target, asset: asset.name.clone(), version: version.clone(), result: Err("no checksum to verify against".into()) });
         return;
     };
     let work = work.clone();
@@ -191,6 +219,7 @@ pub fn download(work: &Work, target: Target, repo: &str, version: &Version, asse
     let name = asset.name.clone();
     let total = asset.size;
     let dest = download_path(&work.downloads, repo, &format!("v{version}"), &name);
+    let version = version.clone();
     thread::spawn(move || {
         let tx = work.tx.clone();
         let mut report = |done: u64| {
@@ -201,7 +230,7 @@ pub fn download(work: &Work, target: Target, repo: &str, version: &Version, asse
             .download_with_progress(&url, &dest, &sha, &mut report)
             .map(|_| dest.clone())
             .map_err(|e| e.to_string());
-        let _ = work.tx.send(Msg::Downloaded { target, asset: name, result });
+        let _ = work.tx.send(Msg::Downloaded { target, asset: name, version, result });
     });
 }
 
@@ -216,7 +245,11 @@ pub fn remove_bundles(work: &Work, paths: Vec<PathBuf>) {
         let result = std::fs::create_dir_all(&folder)
             .and_then(|_| std::fs::write(folder.join(name), script))
             .map_err(|e| format!("cannot write the removal script: {e}"))
-            .and_then(|_| install::run(work.machine.platform, &folder.join(name), work.elevate));
+            .and_then(|_| {
+                // On Linux only bundles outside the user's home (system folders) need the password.
+                let elevate = work.elevate && (work.machine.platform != Platform::Linux || paths.iter().any(|p| !p.starts_with(&work.install_root)));
+                install::run(work.machine.platform, &folder.join(name), elevate)
+            });
         let _ = work.tx.send(Msg::Removed { result });
     });
 }

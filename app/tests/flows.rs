@@ -26,8 +26,14 @@ fn fixture(name: &str) -> Vec<u8> {
 
 /// Serves `routes` by exact path. Anything else is a 404.
 fn serve(routes: Vec<(String, Vec<u8>)>) -> String {
+    serve_with(|_| routes)
+}
+
+/// As `serve`, for routes whose bodies name the server's own address.
+fn serve_with(make: impl FnOnce(&str) -> Vec<(String, Vec<u8>)>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    let routes = make(&base);
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut stream) = conn else { continue };
@@ -80,8 +86,11 @@ fn click(app: &mut GuiApp, x: f32, y: f32) {
 fn row(k: usize) -> (f32, f32) {
     layout::plugin_row_centre(k)
 }
-const ACTION_BUTTON: (f32, f32) = (282.0, 614.0);
-const CHECK_BUTTON: (f32, f32) = (88.0, 614.0);
+/// Clicks the centre of a button's rectangle.
+fn press(app: &mut GuiApp, r: goodlookindri::scene::Rect) {
+    let (x, y) = layout::centre(r);
+    click(app, x, y);
+}
 
 fn pump_until(app: &mut GuiApp, what: &str, mut done: impl FnMut(&GuiApp) -> bool) {
     let start = Instant::now();
@@ -116,7 +125,7 @@ fn clicking_a_plugin_row_shows_its_details() {
 fn demo_mode_offers_the_update_but_downloads_nothing() {
     let mut app = GuiApp::demo(demo::plugins(), demo::manager(), true);
     assert_eq!(app.button_label(id::ACTION).unwrap(), "Update to 1.6.13");
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     assert!(app.status().starts_with("Demo data"), "{}", app.status());
     assert_eq!(app.button_label(id::ACTION).unwrap(), "Update to 1.6.13");
     assert!(!app.manager().update_available());
@@ -210,7 +219,7 @@ fn update_downloads_verifies_and_installs_a_pkg_as_a_dry_run() {
     let mut app = GuiApp::with_work(vec![plugin], manager_for("x/y"), work, rx, true);
 
     assert_eq!(app.button_label(id::ACTION).unwrap(), "Update to 1.1");
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     assert!(app.status().starts_with("Downloading Demo-1.1-Installer.pkg"), "{}", app.status());
 
     pump_until(&mut app, "the download", |a| matches!(a.plugins()[0].download, ogpm_app::model::Download::Verified { .. }));
@@ -223,8 +232,65 @@ fn update_downloads_verifies_and_installs_a_pkg_as_a_dry_run() {
     assert_eq!(std::fs::read(&path).unwrap(), payload);
     assert!(path.starts_with(&downloads), "kept under the downloads folder");
 
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     assert_eq!(app.status(), format!("(dry run) would run the installer on {} with administrator rights.", path.to_string_lossy()));
+}
+
+#[test]
+fn a_download_that_finishes_after_a_newer_release_was_found_is_dropped() {
+    use ogpm_app::model::Download;
+    use ogpm_app::tasks::{Msg, Target};
+    let release = local_release("http://unused", "a".repeat(64), 1);
+    // A Mac, whatever the host: the release only has a macOS installer.
+    let scratch = tempfile::tempdir().unwrap();
+    let (work, rx) = channel_work(Arc::new(Client::new("ogpm-flows")), Arc::new(Roots::new(vec![])), scratch.path().join("downloads"), MAC);
+    let mut app = GuiApp::with_work(vec![plugin_with(release, "1.0")], manager_for("x/y"), work, rx, true);
+    let finished = |version: &str| Msg::Downloaded {
+        target: Target::Plugin(0),
+        asset: "Demo-1.1-Installer.pkg".into(),
+        version: Version::parse(version).unwrap(),
+        result: Ok(PathBuf::from("/d/Demo-1.1-Installer.pkg")),
+    };
+    app.apply_msg(finished("1.0"));
+    assert_eq!(app.plugins()[0].download, Download::Idle, "{}", app.status());
+    assert_eq!(app.button_label(id::ACTION).unwrap(), "Update to 1.1", "a new download is needed");
+    app.apply_msg(finished("1.1"));
+    assert!(matches!(app.plugins()[0].download, Download::Verified { .. }));
+    assert_eq!(app.button_label(id::ACTION).unwrap(), "Install 1.1");
+}
+
+#[test]
+fn github_history_reads_each_release_manifest_for_its_highlights() {
+    let gh = |tag: &str, base: &str| {
+        format!(r#"{{"tag_name":"{tag}","body":"","assets":[{{"name":"opengrid-manifest.json","browser_download_url":"{base}/dl/{tag}/opengrid-manifest.json","size":1}}]}}"#)
+    };
+    let manifest = |v: &str, h: &str| format!(r#"{{"schema":2,"plugin":"Demo","version":"{v}","highlights":["{h}"],"archives":[]}}"#).into_bytes();
+    let base = serve_with(|base| {
+        vec![
+            ("/repos/MistaMin/Demo/releases/latest".into(), gh("v1.2", base).into_bytes()),
+            ("/repos/MistaMin/Demo/releases".into(), format!("[{},{}]", gh("v1.2", base), gh("v1.1", base)).into_bytes()),
+            ("/dl/v1.2/opengrid-manifest.json".into(), manifest("1.2", "Only in the 1.2 manifest")),
+            ("/dl/v1.1/opengrid-manifest.json".into(), manifest("1.1", "Only in the 1.1 manifest")),
+        ]
+    });
+    let scratch = tempfile::tempdir().unwrap();
+    let vst3 = scratch.path().join("VST3");
+    let bundle = vst3.join("Demo.vst3").join("Contents");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(
+        bundle.join("Info.plist"),
+        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleShortVersionString</key><string>1.0</string></dict></plist>",
+    )
+    .unwrap();
+    let client = Client::new("ogpm-flows").with_api_base(base).with_cache(Cache::new(scratch.path().join("cache")));
+    let (work, rx) = channel_work(Arc::new(client), Arc::new(Roots::new(vec![(Format::Vst3, vst3)])), scratch.path().join("downloads"), MAC);
+    let plugins = parse_catalog(r#"{"plugins":[{"repo":"MistaMin/Demo","name":"Demo"}]}"#).unwrap().iter().map(Plugin::new).collect();
+    let mut app = GuiApp::with_work(plugins, manager_for("x/y"), work, rx, true);
+    app.check_all();
+    pump_until(&mut app, "the check", |a| a.plugins()[0].release().is_some());
+    let detail = app.text(id::DETAIL).unwrap();
+    assert!(detail.contains("Changes since 1.0:"), "{detail}");
+    assert!(detail.contains("- Only in the 1.2 manifest") && detail.contains("- Only in the 1.1 manifest"), "{detail}");
 }
 
 #[test]
@@ -237,7 +303,7 @@ fn a_download_that_fails_its_checksum_is_not_kept_and_can_be_retried() {
     let plugin = plugin_with(local_release(&base, "0".repeat(64), payload.len() as u64), "1.0");
     let mut app = GuiApp::with_work(vec![plugin], manager_for("x/y"), work, rx, true);
 
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     pump_until(&mut app, "the failed download", |a| matches!(a.plugins()[0].download, ogpm_app::model::Download::Failed { .. }));
     assert_eq!(app.button_label(id::ACTION).unwrap(), "Retry download");
     assert!(app.status().contains("failed") && app.status().contains("checksum"), "{}", app.status());
@@ -259,24 +325,29 @@ fn a_release_without_a_checksum_cannot_be_downloaded() {
     let (work, rx) = channel_work(Arc::new(client), Arc::new(Roots::new(vec![])), scratch.path().join("downloads"), MAC);
     let mut app = GuiApp::with_work(vec![plugin_with(release, "1.0")], manager_for("x/y"), work, rx, true);
     assert_eq!(app.button_label(id::ACTION).unwrap(), "No checksum, cannot verify");
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     assert!(matches!(app.plugins()[0].download, ogpm_app::model::Download::Idle));
 }
 
 #[test]
 fn the_check_button_is_inert_in_demo_mode() {
     let mut app = GuiApp::demo(demo::plugins(), demo::manager(), true);
-    click(&mut app, CHECK_BUTTON.0, CHECK_BUTTON.1);
+    press(&mut app, layout::CHECK);
     assert!(app.status().starts_with("Demo data"));
 }
 
 /// A schema 2 release whose one archive is `zip_bytes`, served from the local server.
 fn bundle_release(base: &str, zip_name: &str, zip_bytes: &[u8]) -> ogpm_manifest::PluginRelease {
+    archive_release(base, zip_name, zip_bytes, r#""os": "macos", "arch": ["universal"], "min_os": "11.0""#, "Library/Audio/Plug-Ins/VST3/Demo.vst3")
+}
+
+/// Release 1.1 with one schema 2 archive for `target` (its os, arch and min_os) that installs `install`.
+fn archive_release(base: &str, zip_name: &str, zip_bytes: &[u8], target: &str, install: &str) -> ogpm_manifest::PluginRelease {
     let manifest_json = format!(
         r#"{{"schema": 2, "plugin": "Demo", "version": "1.1", "highlights": ["Bundles"],
-          "archives": [{{"os": "macos", "arch": ["universal"], "min_os": "11.0", "name": "{zip_name}",
+          "archives": [{{{target}, "name": "{zip_name}",
             "size": {}, "sha256": "{}",
-            "installs": [{{"format": "vst3", "path": "Library/Audio/Plug-Ins/VST3/Demo.vst3"}}]}}]}}"#,
+            "installs": [{{"format": "vst3", "path": "{install}"}}]}}]}}"#,
         zip_bytes.len(),
         hex(&Sha256::digest(zip_bytes))
     );
@@ -357,11 +428,11 @@ fn a_verified_archive_installs_into_the_install_root_and_reports_it_windows() {
     let plugin = plugin_with(release, "1.0");
     let mut app = GuiApp::with_work(vec![plugin], manager_for("x/y"), work, rx, false);
 
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     pump_to_verified(&mut app);
     assert_eq!(app.button_label(id::ACTION).unwrap(), "Install 1.1");
 
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     assert_eq!(app.button_label(id::ACTION).unwrap(), "Installing...");
     pump_until(&mut app, "the install", |a| !matches!(a.plugins()[0].install, ogpm_app::model::InstallState::Running));
 
@@ -373,9 +444,9 @@ fn a_verified_archive_installs_into_the_install_root_and_reports_it_windows() {
     assert!(install_root.join("Common Files/Demo/Licenses/LICENSE.txt").exists(), "resources come too");
 }
 
-// Runs the generated macOS shell script through /bin/sh, so it can only run where one exists.
-// The Windows host runs the PowerShell twin above instead.
-#[cfg(not(windows))]
+// Runs the generated macOS shell script, which copies with ditto, so it runs on macOS only.
+// The Windows host runs the PowerShell twin above, and every Unix host the Linux twin below.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_verified_archive_installs_into_the_install_root_and_reports_it() {
     let zip_bytes = demo_bundle_zip();
@@ -390,17 +461,62 @@ fn a_verified_archive_installs_into_the_install_root_and_reports_it() {
     let plugin = plugin_with(bundle_release(&base, zip_name, &zip_bytes), "1.0");
     let mut app = GuiApp::with_work(vec![plugin], manager_for("x/y"), work, rx, false);
 
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     pump_to_verified(&mut app);
     assert_eq!(app.button_label(id::ACTION).unwrap(), "Install 1.1");
 
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     assert_eq!(app.button_label(id::ACTION).unwrap(), "Installing...");
     pump_until(&mut app, "the install", |a| !matches!(a.plugins()[0].install, ogpm_app::model::InstallState::Running));
 
     assert!(app.status().starts_with("Installed Demo 1.1"), "{}", app.status());
     assert_eq!(std::fs::read_to_string(install_root.join("Library/Audio/Plug-Ins/VST3/Demo.vst3/Contents/MacOS/Demo")).unwrap(), "binary 1.1");
     assert!(install_root.join("Library/Application Support/Demo/Licenses/LICENSE.txt").exists(), "resources come too");
+}
+
+/// A .tar.gz shaped like the published Linux archives: one top folder, the bundle under usr/lib.
+#[cfg(unix)]
+fn demo_linux_tar(dir: &Path) -> Vec<u8> {
+    let so = dir.join("src/Demo-1.1-linux-x86_64/usr/lib/vst3/Demo.vst3/Contents/x86_64-linux/Demo.so");
+    std::fs::create_dir_all(so.parent().unwrap()).unwrap();
+    std::fs::write(&so, "binary 1.1").unwrap();
+    std::fs::create_dir_all(dir.join("src/Demo-1.1-linux-x86_64/usr/share/doc/demo")).unwrap();
+    std::fs::write(dir.join("src/Demo-1.1-linux-x86_64/usr/share/doc/demo/LICENSE"), "MIT").unwrap();
+    let tar = dir.join("demo.tar.gz");
+    let ok = std::process::Command::new("tar").arg("-czf").arg(&tar).arg("-C").arg(dir.join("src")).arg("Demo-1.1-linux-x86_64").status().unwrap();
+    assert!(ok.success());
+    std::fs::read(tar).unwrap()
+}
+
+// The Linux path: tar unpacks, /bin/sh copies into the user's folders, so any Unix host runs it.
+#[cfg(unix)]
+#[test]
+fn a_linux_archive_installs_into_the_users_folders_and_its_version_is_remembered() {
+    const LINUX: Machine = Machine { platform: Platform::Linux, cpu: Arch::X64, os: [2, 39, 0] };
+    let scratch = tempfile::tempdir().unwrap();
+    let name = "Demo-1.1-linux-x86_64.tar.gz";
+    let tar_bytes = demo_linux_tar(scratch.path());
+    let base = serve(vec![(format!("/dl/{name}"), tar_bytes.clone())]);
+    let home = scratch.path().join("home");
+    let client = Client::new("ogpm-flows").with_api_base(base.clone()).with_cache(Cache::new(scratch.path()));
+    // The re-check after the install scans the user's VST3 folder, where Linux bundles carry no version.
+    let roots = Roots::new(vec![(Format::Vst3, home.join(".vst3"))]);
+    let (mut work, rx) = channel_work(Arc::new(client), Arc::new(roots), scratch.path().join("cache").join("downloads"), LINUX);
+    work.install_root = home.clone();
+    work.elevate = false;
+    let release = archive_release(&base, name, &tar_bytes, r#""os": "linux", "arch": ["x86_64"], "min_os": "2.35""#, "usr/lib/vst3/Demo.vst3");
+    let mut app = GuiApp::with_work(vec![plugin_with(release, "1.0")], manager_for("x/y"), work, rx, false);
+
+    press(&mut app, layout::ACTION);
+    pump_to_verified(&mut app);
+    assert_eq!(app.button_label(id::ACTION).unwrap(), "Install 1.1");
+    press(&mut app, layout::ACTION);
+    pump_until(&mut app, "the install", |a| !matches!(a.plugins()[0].install, ogpm_app::model::InstallState::Running));
+
+    assert!(app.status().starts_with("Installed Demo 1.1"), "{}", app.status());
+    assert_eq!(std::fs::read_to_string(home.join(".vst3/Demo.vst3/Contents/x86_64-linux/Demo.so")).unwrap(), "binary 1.1");
+    assert!(!home.join("usr").exists(), "only the bundle, not the archive's documents");
+    pump_until(&mut app, "the re-check to read the recorded version", |a| a.plugins()[0].installed_version() == Version::parse("1.1"));
 }
 
 #[test]
@@ -417,9 +533,9 @@ fn a_dry_run_describes_the_install_and_changes_nothing() {
     let plugin = plugin_with(bundle_release(&base, zip_name, &zip_bytes), "1.0");
     let mut app = GuiApp::with_work(vec![plugin], manager_for("x/y"), work, rx, true);
 
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     pump_to_verified(&mut app);
-    click(&mut app, ACTION_BUTTON.0, ACTION_BUTTON.1);
+    press(&mut app, layout::ACTION);
     assert!(app.status().starts_with("(dry run) would install 1 bundle(s)"), "{}", app.status());
     assert!(!install_root.exists(), "nothing was written to the install root");
 }

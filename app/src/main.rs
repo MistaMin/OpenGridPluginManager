@@ -8,9 +8,17 @@
 //!
 //! OGPM_SELF_REPO overrides the manager's own repository for update checks.
 
+// A window app on Windows: no console window opens beside it.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use ogpm_app::app::{self, GuiApp, Options, HEIGHT, WIDTH};
 use ogpm_app::{demo, model};
-use goodlookindri_shell::{render_offscreen, run};
+use goodlookindri_shell::render_offscreen;
+#[cfg(not(any(target_os = "linux", feature = "x11")))]
+use goodlookindri_shell::run;
+// The shell has no Linux window, so Linux (and macOS with the x11 feature) uses the app's own.
+#[cfg(any(target_os = "linux", feature = "x11"))]
+use ogpm_app::x11::run;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

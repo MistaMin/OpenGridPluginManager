@@ -1,12 +1,14 @@
 //! Finds installed OpenGrid plugin bundles and reads their versions. Mac bundles give their
 //! version in `Contents/Info.plist`. Windows VST3 modules give it in `moduleinfo.json`, or in the
-//! PE VERSIONINFO of the module. Nothing here loads a plugin.
+//! PE VERSIONINFO of the module. Linux bundles carry no version, so for them the manager's own
+//! record of what it installed is used (`record`). Nothing here loads a plugin.
 
 pub mod pe;
 pub mod read;
+pub mod record;
 pub mod roots;
 
-use ogpm_manifest::Version;
+use ogpm_manifest::{Status, Version};
 use std::path::PathBuf;
 
 pub use roots::Roots;
@@ -21,8 +23,6 @@ pub enum Format {
 }
 
 impl Format {
-    pub const ALL: [Format; 5] = [Format::Vst3, Format::Au, Format::Clap, Format::Lv2, Format::Aax];
-
     /// The file or folder extension a plugin of this format uses.
     pub fn extension(self) -> &'static str {
         match self {
@@ -50,6 +50,8 @@ pub enum VersionSource {
     InfoPlist,
     ModuleInfo,
     PeVersionInfo,
+    /// The manager installed this copy and noted its version (see `record`).
+    Recorded,
 }
 
 /// One installed copy of a plugin in one format.
@@ -73,9 +75,20 @@ impl Installation {
         !self.bundles.is_empty()
     }
 
-    /// The newest version among the copies that could be read. None if nothing could be read.
+    /// The oldest version among the copies that could be read, so a format left behind still gets
+    /// its update. None if nothing could be read.
     pub fn version(&self) -> Option<Version> {
-        self.bundles.iter().filter_map(|b| b.version.clone()).max()
+        self.bundles.iter().filter_map(|b| b.version.clone()).min()
+    }
+
+    /// Where these copies stand against `latest`. Copies whose version cannot be read are
+    /// installed, version unknown, not absent.
+    pub fn status(&self, latest: &Version) -> Status {
+        match (self.is_installed(), self.version()) {
+            (false, _) => Status::NotInstalled,
+            (true, None) => Status::Unknown,
+            (true, Some(v)) => ogpm_manifest::status(Some(&v), Some(latest)),
+        }
     }
 
     /// True when the readable copies disagree, for example VST3 is updated and AAX is not.

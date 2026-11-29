@@ -19,8 +19,8 @@ fn latest_release_of_each_catalogue_plugin_resolves_with_an_installer() {
         client.fill_digests(&mut raw).unwrap();
         let rel = resolve(repo, &raw, manifest.as_ref()).unwrap_or_else(|e| panic!("{repo}: {e}"));
         println!("{repo}: {} ({:?}, {} highlights)", rel.version, rel.highlight_source, rel.highlights.len());
-        assert!(rel.installer(Platform::MacOs, Arch::Arm64).is_some(), "{repo} has a macOS installer");
-        assert!(rel.installer(Platform::Windows, Arch::X64).is_some(), "{repo} has a Windows installer");
+        assert!(rel.installer(Platform::MacOs, Arch::Arm64, [99, 0, 0]).is_some(), "{repo} has a macOS installer");
+        assert!(rel.installer(Platform::Windows, Arch::X64, [99, 0, 0]).is_some(), "{repo} has a Windows installer");
         assert!(!rel.highlights.is_empty(), "{repo} has highlights");
     }
 }

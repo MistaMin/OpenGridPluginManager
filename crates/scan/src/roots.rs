@@ -58,7 +58,20 @@ fn system_dirs() -> Vec<(Format, PathBuf)> {
     dirs
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+/// The user's folders first (where the manager installs), then the system and local ones.
+#[cfg(target_os = "linux")]
+fn system_dirs() -> Vec<(Format, PathBuf)> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let mut dirs = Vec::new();
+    for (format, name) in [(Format::Vst3, "vst3"), (Format::Clap, "clap"), (Format::Lv2, "lv2")] {
+        dirs.push((format, home.join(format!(".{name}"))));
+        dirs.push((format, PathBuf::from(format!("/usr/lib/{name}"))));
+        dirs.push((format, PathBuf::from(format!("/usr/local/lib/{name}"))));
+    }
+    dirs
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 fn system_dirs() -> Vec<(Format, PathBuf)> {
     Vec::new()
 }

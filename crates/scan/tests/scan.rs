@@ -54,7 +54,7 @@ fn reads_binary_property_lists_too() {
 }
 
 #[test]
-fn mixed_formats_report_the_newest_and_say_so() {
+fn mixed_formats_report_the_oldest_and_say_so() {
     let tmp = tempfile::tempdir().unwrap();
     let vst3 = tmp.path().join("VST3");
     let au = tmp.path().join("Components");
@@ -62,7 +62,8 @@ fn mixed_formats_report_the_newest_and_say_so() {
     write_info_plist(&au.join("Demo.component"), "1.9.0");
 
     let inst = installation(&roots_for(&[(Format::Vst3, &vst3), (Format::Au, &au)]), "Demo", "Demo");
-    assert_eq!(inst.version().unwrap().to_string(), "2.0.0");
+    assert_eq!(inst.version().unwrap().to_string(), "1.9.0");
+    assert_eq!(inst.status(&Version::parse("2.0.0").unwrap()), ogpm_manifest::Status::UpdateAvailable, "the AU still needs 2.0.0");
     assert!(inst.is_mixed());
     assert_eq!(inst.formats(), vec![Format::Vst3, Format::Au]);
 }
@@ -132,6 +133,8 @@ fn missing_plugins_and_unreadable_copies_are_reported_as_such() {
     let unreadable = installation(&roots, "Demo", "Demo");
     assert!(unreadable.is_installed());
     assert_eq!(unreadable.version(), None);
+    assert_eq!(unreadable.status(&Version::parse("1.0").unwrap()), ogpm_manifest::Status::Unknown);
+    assert_eq!(none.status(&Version::parse("1.0").unwrap()), ogpm_manifest::Status::NotInstalled);
     assert_eq!(unreadable.bundles[0].source, None);
 }
 

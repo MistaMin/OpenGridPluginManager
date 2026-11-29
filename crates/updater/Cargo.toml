@@ -11,7 +11,9 @@ publish.workspace = true
 ogpm-manifest = { path = "../manifest" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = "2"
+# No gzip: the site's web server labels .tar.gz downloads "Content-Encoding: gzip", and ureq would
+# unpack them in transit, so the bytes would no longer match the published SHA-256.
+ureq = { version = "2", default-features = false, features = ["tls"] }
 sha2 = "0.10"
 
 [dev-dependencies]

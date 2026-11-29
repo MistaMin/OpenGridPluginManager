@@ -2,7 +2,7 @@
 //! no threads, no windows, no network. The window reads these functions, and the background
 //! tasks write into the state through the messages in `tasks`.
 
-use ogpm_manifest::{changes_since, status, Arch, Asset, Kind, Platform, PluginRelease, Status, Version};
+use ogpm_manifest::{changes_since, Arch, Asset, Kind, Platform, PluginRelease, Status, Version};
 use ogpm_scan::Installation;
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -14,7 +14,8 @@ pub const MAX_BULLETS: usize = 8;
 pub struct Machine {
     pub platform: Platform,
     pub cpu: Arch,
-    /// The system version as [major, minor, patch]: macOS 10.6.8 is [10, 6, 8], Windows is [10, 0, 0].
+    /// The system version as [major, minor, patch]: macOS 10.6.8 is [10, 6, 8], Windows 7 SP1 is
+    /// [6, 1, 7601], Windows 11 is [10, 0, 22000] or later.
     pub os: [u64; 3],
 }
 
@@ -23,6 +24,50 @@ fn macos_version() -> Option<Version> {
     let value = plist::Value::from_file("/System/Library/CoreServices/SystemVersion.plist").ok()?;
     let product = value.as_dictionary()?.get("ProductVersion")?.as_string()?.to_string();
     Version::parse(&product)
+}
+
+/// The Windows version from RtlGetVersion, which, unlike GetVersionEx, is not capped at 8 for
+/// programs without a compatibility manifest.
+#[cfg(windows)]
+fn windows_version() -> Option<[u64; 3]> {
+    #[repr(C)]
+    struct OsVersionInfoW {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        service_pack: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(info: *mut OsVersionInfoW) -> i32;
+    }
+    let mut info = OsVersionInfoW { size: std::mem::size_of::<OsVersionInfoW>() as u32, major: 0, minor: 0, build: 0, platform: 0, service_pack: [0; 128] };
+    // SAFETY: `info` is a correctly sized OSVERSIONINFOW with its size field set, as the call requires.
+    let status = unsafe { RtlGetVersion(&mut info) };
+    (status == 0).then(|| [info.major as u64, info.minor as u64, info.build as u64])
+}
+
+#[cfg(not(windows))]
+fn windows_version() -> Option<[u64; 3]> {
+    None
+}
+
+/// The C library version on GNU/Linux, which Linux archives give as their minimum system.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn glibc_version() -> Option<[u64; 3]> {
+    extern "C" {
+        fn gnu_get_libc_version() -> *const std::ffi::c_char;
+    }
+    // SAFETY: glibc returns a static NUL-terminated string such as "2.35".
+    let text = unsafe { std::ffi::CStr::from_ptr(gnu_get_libc_version()) }.to_str().ok()?;
+    Version::parse(text).map(|v| v.triple())
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn glibc_version() -> Option<[u64; 3]> {
+    None
 }
 
 impl Machine {
@@ -37,8 +82,9 @@ impl Machine {
         let cpu = if cfg!(target_arch = "aarch64") { Arch::Arm64 } else { Arch::X64 };
         let os = match platform {
             Platform::MacOs => macos_version().map(|v| v.triple()).unwrap_or([10, 6, 8]),
-            Platform::Windows => [10, 0, 0],
-            _ => [0, 0, 0],
+            Platform::Windows => windows_version().unwrap_or([10, 0, 0]),
+            // Linux archives name the glibc they need as their minimum system.
+            _ => glibc_version().unwrap_or([0, 0, 0]),
         };
         Machine { platform, cpu, os }
     }
@@ -82,8 +128,9 @@ impl Latest {
 pub enum Download {
     Idle,
     Running { asset: String, done: u64, total: u64 },
-    /// Downloaded and matched to its digest, kept at `path` until the user acts on it.
-    Verified { asset: String, path: PathBuf },
+    /// Downloaded and matched to its digest, kept at `path` until the user acts on it. `asset` and
+    /// `version` name the file and release it came from.
+    Verified { asset: String, version: Version, path: PathBuf },
     Failed { asset: String, reason: String },
 }
 
@@ -132,6 +179,26 @@ fn opened_label(kind: Option<Kind>) -> &'static str {
     }
 }
 
+/// "Needs macOS 10.6 or later": the oldest system that would get an installer from this release.
+fn needs_newer_system(release: &PluginRelease, m: Machine) -> Option<ButtonPlan> {
+    let min = release.assets.iter().filter_map(|a| a.min_os.clone()).filter(|v| release.installer(m.platform, m.cpu, v.triple()).is_some()).min()?;
+    let system = match m.platform {
+        Platform::Windows => "Windows",
+        Platform::Linux => "glibc",
+        _ => "macOS",
+    };
+    Some(none(format!("Needs {system} {min} or later")))
+}
+
+/// Whether `download` is a verified copy of `installer` from `release`. A copy of another file or
+/// release, left from before a re-check, is not.
+pub fn is_current(download: &Download, release: Option<&PluginRelease>, installer: Option<&Asset>) -> bool {
+    match (download, release, installer) {
+        (Download::Verified { asset, version, .. }, Some(r), Some(a)) => *asset == a.name && *version == r.version,
+        _ => false,
+    }
+}
+
 fn percent(done: u64, total: u64) -> u64 {
     (done.min(total) * 100).checked_div(total).unwrap_or(0)
 }
@@ -171,8 +238,14 @@ impl Plugin {
 
     /// The bundle archive for this machine: an installer that lists where its files go.
     pub fn archive(&self, m: Machine) -> Option<&Asset> {
-        // A macOS pkg is run by the app too, so it counts even with no install list.
-        self.installer(m).filter(|a| !a.installs.is_empty() || (a.kind == Kind::Pkg && m.platform == Platform::MacOs))
+        // The app unpacks zips and .tar.gz files with an install list, and runs a macOS pkg even
+        // without one. A setup program or disk image is opened instead, even when its manifest
+        // lists where it installs.
+        self.installer(m).filter(|a| match a.kind {
+            Kind::Zip | Kind::TarGz => !a.installs.is_empty(),
+            Kind::Pkg => m.platform == Platform::MacOs,
+            _ => false,
+        })
     }
 
     pub fn release(&self) -> Option<&PluginRelease> {
@@ -190,12 +263,19 @@ impl Plugin {
         if !installed.is_installed() {
             return Some(Status::NotInstalled);
         }
-        let release = self.release()?;
-        Some(status(self.installed_version().as_ref(), Some(&release.version)))
+        Some(installed.status(&self.release()?.version))
     }
 
     pub fn installer(&self, m: Machine) -> Option<&Asset> {
-        self.release()?.installer(m.platform, m.cpu)
+        self.release()?.installer(m.platform, m.cpu, m.os)
+    }
+
+    /// The verified download, if it is this machine's installer from the current release.
+    pub fn verified(&self, m: Machine) -> Option<&PathBuf> {
+        match &self.download {
+            Download::Verified { path, .. } if is_current(&self.download, self.release(), self.installer(m)) => Some(path),
+            _ => None,
+        }
     }
 
     /// The installed bundle folders of this plugin, for removal.
@@ -204,8 +284,9 @@ impl Plugin {
     }
 
     /// Every build this release offers for `m`'s platform, with whether this system can run it.
-    /// A build is modern when it targets JUCE 8 or 9 (macOS 10.11 or later, Windows 10 or later)
-    /// and legacy when it is older software for earlier systems.
+    /// A build is modern or legacy as its manifest says. Without that, it is modern when it targets
+    /// JUCE 8 or 9 (macOS 10.11 or later, Windows 10 or later) and legacy when it is older software
+    /// for earlier systems.
     pub fn builds(&self, m: Machine) -> Vec<Build> {
         let Some(release) = self.release() else { return Vec::new() };
         release
@@ -213,10 +294,12 @@ impl Plugin {
             .iter()
             .filter(|a| a.platform == m.platform && a.kind.is_installer())
             .map(|a| {
-                let modern = match (&a.min_os, m.platform) {
-                    (None, _) => true,
-                    (Some(v), Platform::Windows) => v.major_at_least(10),
-                    (Some(v), _) => v.triple() >= [10, 11, 0],
+                let modern = match (a.build_class.as_deref(), &a.min_os, m.platform) {
+                    (Some("modern"), _, _) => true,
+                    (Some("legacy"), _, _) => false,
+                    (_, None, _) => true,
+                    (_, Some(v), Platform::Windows) => v.major_at_least(10),
+                    (_, Some(v), _) => v.triple() >= [10, 11, 0],
                 };
                 Build {
                     name: a.name.clone(),
@@ -240,21 +323,21 @@ impl Plugin {
             });
         };
         let installer = self.installer(m);
-        if let Some(min) = installer.and_then(|a| a.min_os.clone()) {
-            if min.triple() > m.os {
-                return none(format!("Needs {} {} or later", if m.platform == Platform::Windows { "Windows" } else { "macOS" }, min));
+        if installer.is_none() {
+            if let Some(plan) = needs_newer_system(release, m) {
+                return plan;
             }
         }
         if self.install == InstallState::Running {
             return none("Installing...");
         }
-        if self.archive(m).is_some() && (matches!(self.download, Download::Verified { .. }) || matches!(self.install, InstallState::Failed(_))) {
+        if self.archive(m).is_some() && self.verified(m).is_some() {
             // A verified archive installs directly; a failed install may be tried again.
             return ButtonPlan { label: format!("Install {}", release.version), action: ButtonAction::Install };
         }
         match &self.download {
             Download::Running { done, total, .. } => none(format!("Downloading {}%", percent(*done, *total))),
-            Download::Verified { .. } => ButtonPlan { label: opened_label(installer.map(|a| a.kind)).into(), action: ButtonAction::Open },
+            Download::Verified { .. } if self.verified(m).is_some() => ButtonPlan { label: opened_label(installer.map(|a| a.kind)).into(), action: ButtonAction::Open },
             Download::Failed { .. } if installer.is_some() => ButtonPlan { label: "Retry download".into(), action: ButtonAction::Download },
             _ => match self.status() {
                 Some(Status::UpToDate) | Some(Status::AheadOfRelease) => none("Up to date"),
@@ -390,6 +473,18 @@ impl Manager {
         self.latest.release()
     }
 
+    pub fn installer(&self, m: Machine) -> Option<&Asset> {
+        self.release()?.installer(m.platform, m.cpu, m.os)
+    }
+
+    /// The verified download, if it is this machine's installer from the current release.
+    pub fn verified(&self, m: Machine) -> Option<&PathBuf> {
+        match &self.download {
+            Download::Verified { path, .. } if is_current(&self.download, self.release(), self.installer(m)) => Some(path),
+            _ => None,
+        }
+    }
+
     pub fn update_available(&self) -> bool {
         self.release().is_some_and(|r| r.version > self.current)
     }
@@ -406,10 +501,13 @@ impl Manager {
     pub fn action(&self, m: Machine) -> ButtonPlan {
         match &self.download {
             Download::Running { done, total, .. } => none(format!("Downloading {}%", percent(*done, *total))),
-            Download::Verified { .. } => ButtonPlan { label: "Open installer".into(), action: ButtonAction::Open },
+            Download::Verified { .. } if self.verified(m).is_some() => ButtonPlan { label: "Open installer".into(), action: ButtonAction::Open },
             Download::Failed { .. } if self.update_available() => ButtonPlan { label: "Retry download".into(), action: ButtonAction::Download },
             _ => match self.release() {
-                Some(r) if r.version > self.current => download_plan(r.installer(m.platform, m.cpu), format!("Update manager to {}", r.version)),
+                Some(r) if r.version > self.current => match self.installer(m) {
+                    None => needs_newer_system(r, m).unwrap_or_else(|| none("No installer for this system")),
+                    installer => download_plan(installer, format!("Update manager to {}", r.version)),
+                },
                 Some(_) => none("Manager up to date"),
                 None => match self.latest {
                     Latest::Failed(_) => none("Update check failed"),
@@ -530,7 +628,7 @@ mod tests {
         assert_eq!(p.action(machine_mac_arm()), none("Downloading 25%"));
         assert!((p.progress() - 0.25).abs() < 1e-6);
 
-        p.download = Download::Verified { asset: "HybridEQ-Installer.pkg".into(), path: PathBuf::from("/d/x.pkg") };
+        p.download = Download::Verified { asset: "HybridEQ-Installer.pkg".into(), version: Version::parse("1.6.13").unwrap(), path: PathBuf::from("/d/x.pkg") };
         // The app runs a macOS pkg itself; it no longer hands the file to the user.
         assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Install 1.6.13".into(), action: ButtonAction::Install });
         assert_eq!(p.progress(), 1.0);
@@ -548,7 +646,7 @@ mod tests {
         };
         let rel = resolve("x/y", &raw, None).unwrap();
         let mut p = checked(Some("0.9"), rel);
-        p.download = Download::Verified { asset: "x".into(), path: PathBuf::from("/d/x.zip") };
+        p.download = Download::Verified { asset: "Demo-1.0-windows-x64.zip".into(), version: Version::parse("1.0").unwrap(), path: PathBuf::from("/d/x.zip") };
         let win = Machine { platform: Platform::Windows, cpu: Arch::X64, os: [10, 0, 0] };
         assert_eq!(p.action(win).label, "Show download");
     }
@@ -604,7 +702,7 @@ mod tests {
     fn a_verified_bundle_archive_installs_directly() {
         let mut p = checked(Some("1.0"), archive_release());
         assert!(p.archive(machine_mac_arm()).is_some());
-        p.download = Download::Verified { asset: "x".into(), path: PathBuf::from("/d/x.zip") };
+        p.download = Download::Verified { asset: "Demo-1.1-macos-bundles.zip".into(), version: Version::parse("1.1").unwrap(), path: PathBuf::from("/d/x.zip") };
         assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Install 1.1".into(), action: ButtonAction::Install });
         p.install = InstallState::Running;
         assert_eq!(p.action(machine_mac_arm()), none("Installing..."));
@@ -626,12 +724,152 @@ mod tests {
         resolve("x/y", &raw, Some(&manifest)).unwrap()
     }
 
+    /// HybridEQ 2.0.0's shape: a Windows setup program and a Linux .tar.gz, both with install lists.
+    fn setup_and_tar_release() -> PluginRelease {
+        let json = r#"{"schema": 2, "plugin": "Demo", "version": "2.0.0", "highlights": [],
+          "archives": [
+            {"os": "windows", "arch": ["x64"], "min_os": "10.0", "name": "Demo-2.0.0-windows-x64-setup.exe",
+             "size": 10, "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+             "installs": [{"format": "vst3", "path": "Common Files/VST3/Demo.vst3"}]},
+            {"os": "linux", "arch": ["x86_64"], "min_os": "2.35", "name": "Demo-2.0.0-linux-x86_64.tar.gz",
+             "size": 10, "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+             "installs": [{"format": "vst3", "path": "usr/lib/vst3/Demo.vst3"}]}]}"#;
+        let manifest = ogpm_manifest::parse_any(json).unwrap();
+        let asset = |name: &str| ogpm_manifest::RawAsset { name: name.into(), url: "u".into(), size: 10, digest: None };
+        let raw = RawRelease {
+            tag: "v2.0.0".into(),
+            assets: vec![asset("Demo-2.0.0-windows-x64-setup.exe"), asset("Demo-2.0.0-linux-x86_64.tar.gz")],
+            ..Default::default()
+        };
+        resolve("x/y", &raw, Some(&manifest)).unwrap()
+    }
+
+    #[test]
+    fn a_setup_program_is_opened_and_a_linux_tar_is_installed() {
+        let verified = |name: &str| Download::Verified { asset: name.into(), version: Version::parse("2.0.0").unwrap(), path: PathBuf::from("/d/f") };
+        let win = Machine { platform: Platform::Windows, cpu: Arch::X64, os: [10, 0, 0] };
+        let mut p = checked(Some("1.0"), setup_and_tar_release());
+        assert!(p.archive(win).is_none(), "a setup program is not unpacked as a zip");
+        p.download = verified("Demo-2.0.0-windows-x64-setup.exe");
+        assert_eq!(p.action(win), ButtonPlan { label: "Open installer".into(), action: ButtonAction::Open });
+
+        let linux = Machine { platform: Platform::Linux, cpu: Arch::X64, os: [2, 39, 0] };
+        let mut p = checked(Some("1.0"), setup_and_tar_release());
+        assert_eq!(p.archive(linux).map(|a| a.name.as_str()), Some("Demo-2.0.0-linux-x86_64.tar.gz"));
+        p.download = verified("Demo-2.0.0-linux-x86_64.tar.gz");
+        assert_eq!(p.action(linux), ButtonPlan { label: "Install 2.0.0".into(), action: ButtonAction::Install });
+
+        let old_glibc = Machine { platform: Platform::Linux, cpu: Arch::X64, os: [2, 31, 0] };
+        assert_eq!(checked(Some("1.0"), setup_and_tar_release()).action(old_glibc), none("Needs glibc 2.35 or later"));
+    }
+
     #[test]
     fn a_verified_macos_pkg_is_run_by_the_app_not_just_opened() {
         let mut p = checked(Some("1.0"), pkg_release());
         assert!(p.archive(machine_mac_arm()).is_some());
-        p.download = Download::Verified { asset: "Demo-1.1-macos.pkg".into(), path: PathBuf::from("/d/Demo-1.1-macos.pkg") };
+        p.download = Download::Verified { asset: "Demo-1.1-macos.pkg".into(), version: Version::parse("1.1").unwrap(), path: PathBuf::from("/d/Demo-1.1-macos.pkg") };
         assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Install 1.1".into(), action: ButtonAction::Install });
+    }
+
+    #[test]
+    fn a_download_from_an_older_release_is_not_installed_under_the_new_version() {
+        let mut p = checked(Some("1.0"), archive_release());
+        p.download = Download::Verified { asset: "Demo-1.1-macos-bundles.zip".into(), version: Version::parse("1.1").unwrap(), path: PathBuf::from("/d/1.1.zip") };
+        assert!(p.verified(machine_mac_arm()).is_some());
+        // A re-check finds 1.2 with an archive of the same name.
+        let newer = archive_release_named("1.2", "Demo-1.1-macos-bundles.zip");
+        p.latest = Latest::Ready(Box::new(newer));
+        assert_eq!(p.verified(machine_mac_arm()), None, "the 1.1 file is not the 1.2 release");
+        assert_eq!(p.action(machine_mac_arm()), ButtonPlan { label: "Update to 1.2".into(), action: ButtonAction::Download });
+        // Same version, another file name: also a new download.
+        p.latest = Latest::Ready(Box::new(archive_release_named("1.1", "Demo-1.1-macos-bundles-r2.zip")));
+        assert_eq!(p.verified(machine_mac_arm()), None);
+    }
+
+    fn archive_release_named(version: &str, zip: &str) -> PluginRelease {
+        let json = format!(
+            r#"{{"schema": 2, "plugin": "Demo", "version": "{version}", "highlights": [],
+          "archives": [{{"os": "macos", "arch": ["universal"], "min_os": "11.0", "name": "{zip}",
+            "size": 10, "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "installs": [{{"format": "vst3", "path": "Library/Audio/Plug-Ins/VST3/Demo.vst3"}}]}}]}}"#
+        );
+        let manifest = ogpm_manifest::parse_any(&json).unwrap();
+        let raw = RawRelease {
+            tag: format!("v{version}"),
+            assets: vec![ogpm_manifest::RawAsset { name: zip.into(), url: "u".into(), size: 10, digest: None }],
+            ..Default::default()
+        };
+        resolve("x/y", &raw, Some(&manifest)).unwrap()
+    }
+
+    #[test]
+    fn a_partial_install_is_judged_by_its_oldest_copy_and_unreadable_copies_are_not_absent() {
+        let bundle = |format, version: Option<&str>| Bundle {
+            format,
+            path: PathBuf::from("/x"),
+            version: version.map(|v| Version::parse(v).unwrap()),
+            source: None,
+        };
+        let mut p = checked(Some("1.6.13"), release("v1.6.13", &["x"]));
+        p.installed = Some(Installation { name: "HybridEQ".into(), bundles: vec![bundle(Format::Vst3, Some("1.6.13")), bundle(Format::Au, Some("1.6.12"))] });
+        assert_eq!(p.status(), Some(Status::UpdateAvailable), "the AU is behind");
+        assert_eq!(p.list_row(), "HybridEQ   1.6.12 to 1.6.13");
+
+        p.installed = Some(Installation { name: "HybridEQ".into(), bundles: vec![bundle(Format::Vst3, None)] });
+        assert_eq!(p.status(), Some(Status::Unknown));
+        assert_eq!(p.list_row(), "HybridEQ   installed, version unknown");
+    }
+
+    #[test]
+    fn a_legacy_zip_is_offered_where_the_pkg_needs_a_newer_system() {
+        let json = r#"{"schema": 2, "plugin": "Demo", "version": "1.1", "highlights": [],
+          "archives": [
+            {"os": "macos", "arch": ["universal"], "min_os": "11.0", "name": "Demo-1.1-macos.pkg", "size": 10,
+             "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "installs": []},
+            {"os": "macos", "arch": ["universal"], "min_os": "10.6", "build_class": "legacy", "name": "Demo-1.1-macos-legacy.zip", "size": 10,
+             "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+             "installs": [{"format": "vst3", "path": "Library/Audio/Plug-Ins/VST3/Demo.vst3"}]}]}"#;
+        let manifest = ogpm_manifest::parse_any(json).unwrap();
+        let raw = RawRelease {
+            tag: "v1.1".into(),
+            assets: ["Demo-1.1-macos.pkg", "Demo-1.1-macos-legacy.zip"]
+                .iter()
+                .map(|n| ogpm_manifest::RawAsset { name: (*n).into(), url: "u".into(), size: 10, digest: None })
+                .collect(),
+            ..Default::default()
+        };
+        let rel = resolve("x/y", &raw, Some(&manifest)).unwrap();
+        let p = checked(None, rel.clone());
+        let snow_leopard = Machine { platform: Platform::MacOs, cpu: Arch::X64, os: [10, 6, 8] };
+        assert_eq!(p.installer(snow_leopard).map(|a| a.name.as_str()), Some("Demo-1.1-macos-legacy.zip"));
+        assert_eq!(p.action(snow_leopard), ButtonPlan { label: "Install 1.1".into(), action: ButtonAction::Download });
+        let leopard = Machine { os: [10, 5, 8], ..snow_leopard };
+        assert_eq!(p.action(leopard), none("Needs macOS 10.6 or later"));
+
+        let mut m = Manager::new(Version::parse("1.0").unwrap(), "x/y");
+        m.latest = Latest::Ready(Box::new(rel));
+        assert_eq!(m.installer(snow_leopard).map(|a| a.name.as_str()), Some("Demo-1.1-macos-legacy.zip"), "the manager checks min_os too");
+        assert_eq!(m.action(leopard), none("Needs macOS 10.6 or later"));
+    }
+
+    #[test]
+    fn a_declared_build_class_wins_over_the_minimum_system() {
+        let json = r#"{"schema": 2, "plugin": "Demo", "version": "1.1", "highlights": [],
+          "archives": [{"os": "macos", "arch": ["universal"], "min_os": "11.0", "build_class": "legacy", "name": "Demo-1.1-macos-bundles.zip",
+            "size": 10, "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "installs": [{"format": "vst3", "path": "Library/Audio/Plug-Ins/VST3/Demo.vst3"}]}]}"#;
+        let manifest = ogpm_manifest::parse_any(json).unwrap();
+        let raw = RawRelease {
+            tag: "v1.1".into(),
+            assets: vec![ogpm_manifest::RawAsset { name: "Demo-1.1-macos-bundles.zip".into(), url: "u".into(), size: 10, digest: None }],
+            ..Default::default()
+        };
+        let p = checked(None, resolve("x/y", &raw, Some(&manifest)).unwrap());
+        let builds = p.builds(machine_mac_arm());
+        assert_eq!(builds.len(), 1);
+        assert!(!builds[0].modern, "the manifest says legacy");
+        // Without a declared class, minimum macOS 11 still reads as modern.
+        assert!(checked(None, archive_release()).builds(machine_mac_arm())[0].modern);
     }
 
     #[test]

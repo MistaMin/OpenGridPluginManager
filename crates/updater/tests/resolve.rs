@@ -14,8 +14,11 @@ fn latest(repo: &str, file: &str) -> PluginRelease {
     resolve(repo, &raw, None).expect("resolves")
 }
 
+/// A system newer than any build's minimum.
+const NEWEST: [u64; 3] = [99, 0, 0];
+
 fn installer_name(rel: &PluginRelease, p: Platform, cpu: Arch) -> Option<String> {
-    rel.installer(p, cpu).map(|a| a.name.clone())
+    rel.installer(p, cpu, NEWEST).map(|a| a.name.clone())
 }
 
 #[test]
@@ -38,7 +41,7 @@ fn hybrideq_picks_the_right_installer_per_platform() {
     assert_eq!(installer_name(&rel, Platform::Windows, Arch::Arm64).as_deref(), Some("HybridEQ-1.6.13-windows-arm64.zip"));
     assert_eq!(installer_name(&rel, Platform::Linux, Arch::X64).as_deref(), Some("HybridEQ-1.6.13-linux-x86_64.tar.gz"));
     assert_eq!(installer_name(&rel, Platform::Linux, Arch::Arm64).as_deref(), Some("HybridEQ-1.6.13-linux-aarch64.tar.gz"));
-    assert!(rel.installer(Platform::Any, Arch::X64).is_none());
+    assert!(rel.installer(Platform::Any, Arch::X64, NEWEST).is_none());
 }
 
 #[test]
@@ -133,10 +136,45 @@ fn a_schema_2_manifest_points_the_installer_at_its_bundle_zip() {
     };
     let rel = resolve("MistaMin/BlueChannel", &raw, Some(&manifest)).expect("resolves");
     assert_eq!(rel.highlight_source, HighlightSource::Manifest);
-    let zip = rel.installer(Platform::MacOs, Arch::Arm64).expect("the bundle zip is the macOS installer");
+    let zip = rel.installer(Platform::MacOs, Arch::Arm64, NEWEST).expect("the bundle zip is the macOS installer");
     assert_eq!(zip.name, "Blue-Channel-1.0.0-macos-bundles.zip");
     assert_eq!(zip.sha256.as_deref(), Some("107a8c7ea664940d4b95be9319e62f6c0140f2a8b16234dcaca9efe181e7193a"));
     assert_eq!(zip.min_os.as_ref().map(|v| v.to_string()).as_deref(), Some("11.0"));
     assert_eq!(zip.installs.len(), 4);
     assert_eq!(zip.installs[0].path, "Library/Audio/Plug-Ins/VST3/Blue Channel.vst3");
+}
+
+fn raw_with(names: &[&str]) -> ogpm_manifest::RawRelease {
+    ogpm_manifest::RawRelease {
+        tag: "v1.0.0".into(),
+        assets: names
+            .iter()
+            .map(|n| ogpm_manifest::RawAsset { name: (*n).into(), url: format!("https://example.invalid/{n}"), size: 1, digest: Some("a".repeat(64)) })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_build_for_the_other_cpu_is_never_offered() {
+    let rel = resolve("x/y", &raw_with(&["Demo-1.0.0-windows-arm64.zip"]), None).unwrap();
+    assert_eq!(installer_name(&rel, Platform::Windows, Arch::X64), None, "an x64 machine cannot run an ARM64 build");
+    assert_eq!(installer_name(&rel, Platform::Windows, Arch::Arm64).as_deref(), Some("Demo-1.0.0-windows-arm64.zip"));
+}
+
+#[test]
+fn a_runnable_legacy_zip_wins_over_a_pkg_this_system_cannot_run() {
+    let manifest = ogpm_manifest::parse_any(&format!(
+        r#"{{"schema": 2, "plugin": "Demo", "version": "1.0.0", "archives": [
+          {{"os": "macos", "arch": ["universal"], "min_os": "11.0", "name": "Demo-1.0.0-macos.pkg", "size": 1, "sha256": "{a}", "installs": []}},
+          {{"os": "macos", "arch": ["universal"], "min_os": "10.6", "name": "Demo-1.0.0-macos-legacy.zip", "size": 1, "sha256": "{a}",
+            "installs": [{{"format": "vst3", "path": "Library/Audio/Plug-Ins/VST3/Demo.vst3"}}]}}]}}"#,
+        a = "a".repeat(64)
+    ))
+    .unwrap();
+    let rel = resolve("x/y", &raw_with(&["Demo-1.0.0-macos.pkg", "Demo-1.0.0-macos-legacy.zip"]), Some(&manifest)).unwrap();
+    let name = |os| rel.installer(Platform::MacOs, Arch::X64, os).map(|a| a.name.as_str());
+    assert_eq!(name([10, 6, 8]), Some("Demo-1.0.0-macos-legacy.zip"));
+    assert_eq!(name([15, 0, 0]), Some("Demo-1.0.0-macos.pkg"));
+    assert_eq!(name([10, 5, 0]), None);
 }

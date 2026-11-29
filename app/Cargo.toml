@@ -10,6 +10,12 @@ publish.workspace = true
 [lib]
 path = "src/lib.rs"
 
+[features]
+# The X11 window, which Linux always uses. On macOS it builds against the X11 libraries in
+# /opt/X11, to try it there:
+# RUSTFLAGS="-L /opt/X11/lib" cargo run -p ogpm-app --features x11 -- --demo   (with DISPLAY set)
+x11 = []
+
 [[bin]]
 name = "ogpm-gui"
 path = "src/main.rs"

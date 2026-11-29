@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenGrid Plugin Manager
+Comment=Install and update OpenGrid audio plugins
+Exec=ogpm-gui
+Icon=opengrid-plugin-manager
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupWMClass=opengrid-plugin-manager

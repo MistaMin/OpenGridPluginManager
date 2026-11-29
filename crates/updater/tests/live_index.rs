@@ -6,7 +6,7 @@ use ogpm_updater::{index, Client};
 #[ignore = "needs the network"]
 fn the_live_site_lists_every_published_plugin() {
     let client = Client::new("ogpm-test");
-    let list = index::discover(&client, "https://opengrid.studio/ogpm").expect("index");
+    let list = index::discover(&client, &index::Index::fetch(&client, "https://opengrid.studio/ogpm").expect("index"));
     for repo in ["MistaMin/HybridEQ", "MistaMin/DualSone", "MistaMin/RadarVU", "MistaMin/WaterChannel"] {
         assert!(list.iter().any(|l| l.repo == repo), "{repo} missing from {list:?}");
     }

@@ -84,17 +84,15 @@ impl Client {
             .map(|a| (a.name.to_ascii_lowercase(), a.url.clone()))
             .filter(|(lower, _)| lower.ends_with(".sha256") || lower.contains("sha256sums"))
             .collect();
-        for asset in release.assets.iter_mut().filter(|a| a.digest.is_none()) {
-            let sidecar = format!("{}.sha256", asset.name.to_ascii_lowercase());
-            for (listing, url) in &listings {
-                if *listing != sidecar && !listing.contains("sha256sums") {
-                    continue;
-                }
-                let text = self.download_text(url)?;
-                if let Some(hash) = checksum::from_listing(&text, &asset.name) {
-                    asset.digest = Some(hash);
-                    break;
-                }
+        // Each listing is read once, then matched against every asset still missing a digest.
+        for (listing, url) in &listings {
+            let covers = |name: &str| *listing == format!("{}.sha256", name.to_ascii_lowercase()) || listing.contains("sha256sums");
+            if !release.assets.iter().any(|a| a.digest.is_none() && covers(&a.name)) {
+                continue;
+            }
+            let text = self.download_text(url)?;
+            for asset in release.assets.iter_mut().filter(|a| a.digest.is_none() && covers(&a.name)) {
+                asset.digest = checksum::from_listing(&text, &asset.name);
             }
         }
         Ok(())

@@ -200,12 +200,17 @@ fn digests_come_from_a_checksum_listing_when_the_service_has_none() {
         tag: "v1.0".into(),
         assets: vec![
             RawAsset { name: "Demo-1.0-windows.zip".into(), url: "http://unused/zip".into(), size: 9, digest: None },
+            RawAsset { name: "Other.zip".into(), url: "http://unused/other".into(), size: 9, digest: None },
+            RawAsset { name: "Third.zip".into(), url: "http://unused/third".into(), size: 9, digest: None },
             RawAsset { name: "SHA256SUMS".into(), url: format!("{}/dl/SHA256SUMS", server.base), size: 0, digest: None },
         ],
         ..Default::default()
     };
     client.fill_digests(&mut raw).expect("fills");
     assert_eq!(raw.assets[0].digest.as_deref(), Some(digest.as_str()));
+    assert_eq!(raw.assets[1].digest.as_deref(), Some("0".repeat(64).as_str()));
+    assert_eq!(raw.assets[2].digest, None, "not in the listing");
+    assert_eq!(server.seen.lock().unwrap().len(), 1, "the listing is read once for every asset");
 }
 
 #[test]
@@ -238,6 +243,24 @@ fn downloads_are_kept_only_when_the_digest_matches() {
     assert!(!dir.path().join("bad.pkg.part").exists(), "and its partial copy is removed");
 }
 
+/// The site's web server sends .tar.gz files with "Content-Encoding: gzip". The archive must be kept
+/// exactly as published, not unpacked in transit, or it can never match its SHA-256.
+#[test]
+fn a_tar_gz_labelled_gzip_encoded_is_kept_byte_for_byte() {
+    let archive = b"\x1f\x8b\x08 published tar.gz bytes".to_vec();
+    let sha = hex(&Sha256::digest(&archive));
+    let body = archive.clone();
+    let server = serve(vec![(
+        "/dl/Plugin-linux-x86_64.tar.gz",
+        Box::new(move |_: &Seen| Reply { status: 200, headers: vec![("Content-Encoding", "gzip".into())], body: body.clone() }),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("Plugin-linux-x86_64.tar.gz");
+    let url = format!("{}/dl/Plugin-linux-x86_64.tar.gz", server.base);
+    Client::new("ogpm-test").download(&url, &dest, &sha).expect("the published bytes, unchanged");
+    assert_eq!(std::fs::read(&dest).unwrap(), archive);
+}
+
 #[test]
 fn a_static_index_lists_releases_and_each_manifest_names_its_archives() {
     let manifest = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/HybridEQ-1.6.14-manifest.json")).unwrap();
@@ -252,7 +275,8 @@ fn a_static_index_lists_releases_and_each_manifest_names_its_archives() {
     *holder.lock().unwrap() = server.base.clone();
     let dir = tempfile::tempdir().unwrap();
     let client = Client::new("ogpm-test").with_api_base(&server.base).with_cache(Cache::new(dir.path()));
-    let list = ogpm_updater::index::releases(&client, &server.base, "MistaMin/HybridEQ").expect("index reads");
+    let index = ogpm_updater::index::Index::fetch(&client, &server.base).expect("index reads");
+    let list = ogpm_updater::index::releases(&client, &index, "MistaMin/HybridEQ").expect("releases read");
     assert_eq!(list.len(), 1);
     let (raw, manifest) = &list[0];
     assert_eq!(raw.tag, "v1.6.14");

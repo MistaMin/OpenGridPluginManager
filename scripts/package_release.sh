@@ -1,26 +1,19 @@
 #!/bin/bash
-# Packages the built manager as a signed (and, unless --skip-notarize, notarized) macOS installer
-# and writes the release folder the plugin manager's own update channel serves.
+# Packages the built manager as a signed (and, unless --skip-notarize, notarized) macOS installer.
 #
-# Usage: scripts/package_release.sh [--skip-notarize] [--highlights FILE]
-#   --highlights FILE  a JSON array of short strings for the manifest's "highlights"; without it the
-#                      array is empty and the manager shows no "what's new" for this update.
+# Usage: scripts/package_release.sh [--skip-notarize]
 # Run scripts/build_universal.sh first; this reads dist/ogpm-gui, dist/AppIcon.icns and Cargo.toml.
-# Output: dist/OpenGrid-Plugin-Manager-<version>-macos.pkg, dist/opengrid-manifest.json,
-#         dist/release/MistaMin/OpenGridPluginManager/<version>/{opengrid-manifest.json,pkg}
+# Output: dist/OpenGrid-Plugin-Manager-<version>-macos.pkg and dist/SHA256SUMS. The release's
+# manifest, with the Windows and Linux installers beside the pkg, comes from scripts/make_manifest.py.
 # Needs: Developer ID Application and Developer ID Installer in the keychain, notarytool profile
 # AC_NOTARY for notarization, and the icon (scripts/build_icon.sh).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIST="$ROOT/dist"
 NOTARIZE=1
-HIGHLIGHTS="[]"
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-notarize) NOTARIZE=0 ;;
-    --highlights)
-      HIGHLIGHTS=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d,list) and all(isinstance(x,str) for x in d); print(json.dumps(d))' "$2")
-      shift ;;
     *) echo "unknown argument: $1" >&2; exit 1 ;;
   esac
   shift
@@ -47,6 +40,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$DIST/ogpm-gui" "$APP/Contents/MacOS/ogpm-gui"
 chmod 755 "$APP/Contents/MacOS/ogpm-gui"
 cp "$DIST/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_LICENSES.md" "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -94,10 +88,13 @@ rm -f "$PKG" "$DIST/OpenGrid-Plugin-Manager-$VERSION-macos-unsigned.pkg"
 pkgbuild --root "$STAGE" --identifier "$PKG_ID" --version "$VERSION" \
   --scripts "$SCRIPTS" --install-location "/" \
   "$DIST/OpenGrid-Plugin-Manager-$VERSION-macos-unsigned.pkg"
+# pkgbuild stores macOS's protected provenance attribute as "._" entries; take them out again.
+python3 "$ROOT/scripts/strip_appledouble.py" "$DIST/OpenGrid-Plugin-Manager-$VERSION-macos-unsigned.pkg"
 productsign --sign "$PKG_SIGN" \
   "$DIST/OpenGrid-Plugin-Manager-$VERSION-macos-unsigned.pkg" "$PKG"
 rm -f "$DIST/OpenGrid-Plugin-Manager-$VERSION-macos-unsigned.pkg"
 pkgutil --check-signature "$PKG" | head -4
+if pkgutil --payload-files "$PKG" | grep -q '/\._'; then echo "the payload has AppleDouble files" >&2; exit 1; fi
 
 if [ "$NOTARIZE" = 1 ]; then
   echo "== notarizing (needs the AC_NOTARY keychain profile)"
@@ -108,34 +105,6 @@ else
   echo "== notarization skipped (--skip-notarize): the installer is signed but not notarized"
 fi
 
-SIZE=$(stat -f%z "$PKG")
-SHA=$(shasum -a 256 "$PKG" | awk '{print $1}')
 (cd "$DIST" && shasum -a 256 ogpm-gui ogpm AppIcon.icns "$(basename "$PKG")" > SHA256SUMS)
-cat > "$DIST/opengrid-manifest.json" <<JSON
-{
-  "schema": 2,
-  "plugin": "$NAME",
-  "version": "$VERSION",
-  "released": "$(date +%Y-%m-%d)",
-  "highlights": $HIGHLIGHTS,
-  "archives": [
-    {
-      "os": "macos",
-      "arch": ["universal"],
-      "min_os": "10.6.8",
-      "name": "$(basename "$PKG")",
-      "size": $SIZE,
-      "sha256": "$SHA",
-      "installs": [
-        { "format": "app", "path": "Applications/$NAME.app" }
-      ]
-    }
-  ]
-}
-JSON
-
-REL="$DIST/release/MistaMin/OpenGridPluginManager/$VERSION"
-mkdir -p "$REL"
-cp "$PKG" "$DIST/opengrid-manifest.json" "$REL/"
-echo "== staged $REL"
-cat "$DIST/opengrid-manifest.json"
+echo "== built $PKG"
+shasum -a 256 "$PKG"
