@@ -557,3 +557,52 @@ fn the_list_scrolls_to_reach_the_last_catalogue_plugin() {
     let detail = app.text(id::DETAIL).unwrap();
     assert!(detail.starts_with(&last), "expected {last}, got {detail}");
 }
+
+/// The text drawn inside the release-notes area, joined with spaces, after painting the window.
+fn notes_drawn(app: &mut GuiApp) -> String {
+    use goodlookindri::scene::{Cmd, Scene};
+    use ogpm_app::app::{HEIGHT, WIDTH};
+    let mut scene = Scene::new();
+    app.paint(&mut scene, WIDTH as f32, HEIGHT as f32);
+    let texts: Vec<String> = scene
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Text { at, text, .. }
+                if at.x >= layout::DETAIL.x && at.y >= layout::DETAIL.y + 240.0 && at.y < layout::DETAIL.y + 364.0 =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    texts.join(" ")
+}
+
+/// The release notes of the selected plugin: the notes run past the area, the wheel scrolls them to
+/// the end, and selecting another plugin starts its notes from the top again.
+#[test]
+fn the_release_notes_scroll_to_the_end_and_start_again_on_a_new_plugin() {
+    let mut app = GuiApp::demo(demo::plugins(), demo::manager(), true);
+    let notes = |detail: &str| -> Vec<String> {
+        detail.lines().skip(5).filter_map(|l| l.strip_prefix("- ").map(str::to_string)).collect()
+    };
+    let first_detail = app.text(id::DETAIL).unwrap();
+    let first_notes = notes(&first_detail);
+    assert!(first_notes.len() >= 3, "the test needs notes that overflow: {first_notes:?}");
+    let (first, last) = (first_notes[0].clone(), first_notes.last().unwrap().clone());
+
+    assert!(notes_drawn(&mut app).contains(&first), "the first note is drawn at the top");
+    for _ in 0..30 {
+        app.event(Event::MouseWheel { x: layout::DETAIL.x + 100.0, y: layout::DETAIL.y + 294.0, dy: 1.0 });
+    }
+    let scrolled = notes_drawn(&mut app);
+    assert!(scrolled.contains(&last), "the last note is drawn at the end: {scrolled}");
+    assert!(!scrolled.contains(&first), "the first note has scrolled out: {scrolled}");
+
+    click(&mut app, row(1).0, row(1).1);
+    let other_detail = app.text(id::DETAIL).unwrap();
+    let other_first = notes(&other_detail).first().cloned().expect("the second plugin has notes");
+    let drawn = notes_drawn(&mut app);
+    assert!(drawn.contains(&other_first), "the second plugin's notes start at the top: {drawn}");
+}

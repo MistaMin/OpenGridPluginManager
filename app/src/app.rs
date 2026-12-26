@@ -131,7 +131,7 @@ pub struct GuiApp {
     scroll: f32,
     /// Pixels the release notes of the selected plugin are scrolled down by, and their full height.
     notes_scroll: f32,
-    notes_extent: Cell<f32>,
+    notes_max: Cell<f32>,
     /// Plugins waiting for Update all, and the one being worked on.
     bulk: VecDeque<usize>,
     bulk_current: Option<usize>,
@@ -459,7 +459,7 @@ impl GuiApp {
             dry_run,
             scroll: 0.0,
             notes_scroll: 0.0,
-            notes_extent: Cell::new(0.0),
+            notes_max: Cell::new(0.0),
             bulk: VecDeque::new(),
             bulk_current: None,
             remove_armed: false,
@@ -1086,6 +1086,58 @@ impl GuiApp {
         scene.pop_clip();
     }
 
+    /// The release notes of `detail` from `top`, drawn `scroll` pixels up, clipped to the notes area.
+    /// Returns the notes' full height from `top` (for the scroll limit) and the installer line.
+    fn paint_notes<'a>(&self, scene: &mut Scene, r: Rect, x0: f32, colour: Color, top: f32, detail: &'a str, scroll: f32) -> (f32, Option<&'a str>) {
+        let notes_bottom = r.y + 364.0;
+        let lh = text::line_height(TEXT);
+        let mut installer_line = None;
+        let mut y = top - scroll;
+        scene.clip_round(Rect::new(r.x, top - 14.0, r.w, notes_bottom - top + 14.0), 0.0);
+        let lines: Vec<&str> = detail.lines().skip(5).collect();
+        for (k, &line) in lines.iter().enumerate() {
+            // Every line advances y, so the notes' full height is known for the wheel even past the area.
+            // Only lines that reach into the visible part are drawn; the rest is scrolled out of it.
+            let shown = y + lh > top && y <= notes_bottom;
+            if line.starts_with("Installer:") || line.starts_with("No installer") {
+                installer_line = Some(line);
+            } else if line.is_empty() {
+                y += 6.0;
+            } else if let Some(note) = line.strip_prefix("- ") {
+                if shown {
+                    scene.fill_ellipse_solid(Scene::ellipse_at(Point::new(x0 + 4.0, y), 3.0), colour);
+                }
+                for wrapped in text::wrap(note, TEXT, r.w - 60.0) {
+                    if shown {
+                        scene.text(Point::new(x0 + 16.0, y), wrapped, Color(0xffd5dbe5), TEXT, false);
+                    }
+                    y += lh;
+                }
+            } else if line.ends_with(':') {
+                // A heading with no notes under it (the check failed) is left out.
+                if !lines.get(k + 1).is_some_and(|next| !next.is_empty()) {
+                    continue;
+                }
+                if shown {
+                    section(scene, Point::new(x0, y), line.trim_end_matches(':'), colour);
+                }
+                y += 26.0;
+            } else if line.starts_with(|c: char| c.is_ascii_digit()) {
+                if shown {
+                    pill(scene, Point::new(x0, y + 2.0), line, INDIGO);
+                }
+                y += 28.0;
+            } else {
+                if shown {
+                    scene.text(Point::new(x0, y), line, SUBTLE, TEXT, false);
+                }
+                y += lh;
+            }
+        }
+        scene.pop_clip();
+        (y + scroll - top, installer_line)
+    }
+
     fn paint_detail(&self, scene: &mut Scene) {
         let r = layout::DETAIL;
         panel(scene, r);
@@ -1182,53 +1234,13 @@ impl GuiApp {
         // The release notes, from the detail text the tests read too.
         let detail = p.detail(m);
         let notes_bottom = r.y + 364.0;
-        let lh = text::line_height(TEXT);
-        let mut installer_line = None;
-        let notes_top = y;
-        scene.clip_round(Rect::new(r.x, y - 14.0, r.w, notes_bottom - y + 14.0), 0.0);
-        y -= self.notes_scroll;
-        let lines: Vec<&str> = detail.lines().skip(5).collect();
-        for (k, &line) in lines.iter().enumerate() {
-            // Every line advances y, so the notes' full height is known for the wheel even past the area.
-            let shown = y <= notes_bottom;
-            if line.starts_with("Installer:") || line.starts_with("No installer") {
-                installer_line = Some(line);
-            } else if line.is_empty() {
-                y += 6.0;
-            } else if let Some(note) = line.strip_prefix("- ") {
-                if shown {
-                    scene.fill_ellipse_solid(Scene::ellipse_at(Point::new(x0 + 4.0, y), 3.0), colour);
-                }
-                for wrapped in text::wrap(note, TEXT, r.w - 60.0) {
-                    if shown {
-                        scene.text(Point::new(x0 + 16.0, y), wrapped, Color(0xffd5dbe5), TEXT, false);
-                    }
-                    y += lh;
-                }
-            } else if line.ends_with(':') {
-                // A heading with no notes under it (the check failed) is left out.
-                if !lines.get(k + 1).is_some_and(|next| !next.is_empty()) {
-                    continue;
-                }
-                if shown {
-                    section(scene, Point::new(x0, y), line.trim_end_matches(':'), colour);
-                }
-                y += 26.0;
-            } else if line.starts_with(|c: char| c.is_ascii_digit()) {
-                if shown {
-                    pill(scene, Point::new(x0, y + 2.0), line, INDIGO);
-                }
-                y += 28.0;
-            } else {
-                if shown {
-                    scene.text(Point::new(x0, y), line, SUBTLE, TEXT, false);
-                }
-                y += lh;
-            }
-        }
-        scene.pop_clip();
-        self.notes_extent.set(y + self.notes_scroll - notes_top);
-        if y > notes_bottom {
+        // Measure the notes from their real top with a throwaway scene, so the scroll limit
+        // follows the content: the notes may have changed since the wheel last moved them.
+        let (extent, _) = self.paint_notes(&mut Scene::new(), r, x0, colour, y, &detail, 0.0);
+        let max = (extent - (notes_bottom - y)).max(0.0);
+        self.notes_max.set(max);
+        let (full, installer_line) = self.paint_notes(scene, r, x0, colour, y, &detail, self.notes_scroll.min(max));
+        if y - self.notes_scroll.min(max) + full > notes_bottom {
             // Notes that run past the area fade out into the panel.
             let under = Color(0xff11161f);
             scene.fill_rect(Rect::new(r.x + 1.0, notes_bottom - 22.0, r.w - 2.0, 24.0), alpha(under, 0), under, true);
@@ -1521,10 +1533,9 @@ impl App for GuiApp {
                 return true;
             }
             if layout::NOTES.contains(Point::new(x, y)) {
-                let visible = layout::NOTES.h;
-                let max = (self.notes_extent.get() - visible).max(0.0);
+                let max = self.notes_max.get();
                 let before = self.notes_scroll;
-                self.notes_scroll = (self.notes_scroll + dy * 24.0).clamp(0.0, max);
+                self.notes_scroll = (self.notes_scroll.min(max) + dy * 24.0).clamp(0.0, max);
                 return self.notes_scroll != before;
             }
         }
