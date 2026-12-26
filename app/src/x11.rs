@@ -149,9 +149,9 @@ fn button_event(kind: c_int, button: c_uint, x: f32, y: f32) -> Option<Event> {
     match (kind, button) {
         (BUTTON_PRESS, 1) => Some(Event::MouseDown { x, y }),
         (BUTTON_RELEASE, 1) => Some(Event::MouseUp { x, y }),
-        // Buttons 4 and 5 are the wheel; up scrolls the content back towards its top.
-        (BUTTON_PRESS, 4) => Some(Event::MouseWheel { x, y, dy: 1.0 }),
-        (BUTTON_PRESS, 5) => Some(Event::MouseWheel { x, y, dy: -1.0 }),
+        // Buttons 4 and 5 are the wheel; up scrolls the content back towards its top, which is a negative dy.
+        (BUTTON_PRESS, 4) => Some(Event::MouseWheel { x, y, dy: -1.0 }),
+        (BUTTON_PRESS, 5) => Some(Event::MouseWheel { x, y, dy: 1.0 }),
         _ => None,
     }
 }
@@ -262,8 +262,8 @@ mod tests {
 
     #[test]
     fn the_wheel_and_the_left_button_become_app_events() {
-        assert!(matches!(button_event(BUTTON_PRESS, 4, 1.0, 2.0), Some(Event::MouseWheel { dy, .. }) if dy > 0.0));
-        assert!(matches!(button_event(BUTTON_PRESS, 5, 1.0, 2.0), Some(Event::MouseWheel { dy, .. }) if dy < 0.0));
+        assert!(matches!(button_event(BUTTON_PRESS, 4, 1.0, 2.0), Some(Event::MouseWheel { dy, .. }) if dy < 0.0));
+        assert!(matches!(button_event(BUTTON_PRESS, 5, 1.0, 2.0), Some(Event::MouseWheel { dy, .. }) if dy > 0.0));
         assert!(matches!(button_event(BUTTON_RELEASE, 1, 1.0, 2.0), Some(Event::MouseUp { .. })));
         assert!(button_event(BUTTON_PRESS, 3, 1.0, 2.0).is_none(), "right button is unused");
         assert_eq!(std::mem::size_of::<XEvent>(), 24 * std::mem::size_of::<c_long>(), "Xlib's XEvent size");
