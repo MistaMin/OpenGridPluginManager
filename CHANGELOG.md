@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A double-click on **Remove selected** or **Remove all** no longer confirms the removal. Both now
+  open a question with its own Remove and Cancel buttons, and act when the mouse is released.
+
 ## 0.2.0 (2026-11-29, beta)
 
 ### New
