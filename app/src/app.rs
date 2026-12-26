@@ -14,6 +14,7 @@ use goodlookindri_shell::{App, Config, Event};
 use ogpm_manifest::{Status, Version};
 use ogpm_scan::Roots;
 use ogpm_updater::{Cache, Client};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -54,6 +55,8 @@ pub mod layout {
     pub const LIST: Rect = Rect { x: 24.0, y: 156.0, w: 372.0, h: 466.0 };
     pub const DETAIL: Rect = Rect { x: 412.0, y: 156.0, w: 524.0, h: 466.0 };
     pub const BAR: Rect = Rect { x: 432.0, y: 551.0, w: 484.0, h: 4.0 };
+    /// The release notes under the detail banner and the stats: where the notes scroll with the wheel.
+    pub const NOTES: Rect = Rect { x: 412.0, y: 396.0, w: 524.0, h: 124.0 };
     pub const ACTION: Rect = Rect { x: 432.0, y: 562.0, w: 284.0, h: 44.0 };
     pub const REMOVE_ONE: Rect = Rect { x: 728.0, y: 562.0, w: 188.0, h: 44.0 };
     pub const STATUS: Rect = Rect { x: 24.0, y: 638.0, w: 640.0, h: 44.0 };
@@ -91,6 +94,19 @@ const AMBER: Color = Color(0xfff59e0b);
 const INDIGO: Color = Color(0xff818cf8);
 const GREEN: Color = Color(0xff34d399);
 const ROSE: Color = Color(0xfff87171);
+/// `text::ellipsize`, but cut between words so the cut never splits one.
+fn ellipsize_at_word(text: &str, size: f32, max_w: f32) -> String {
+    if text::width(text, size) <= max_w {
+        return text.to_string();
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    (1..words.len())
+        .rev()
+        .map(|n| format!("{}...", words[..n].join(" ")))
+        .find(|candidate| text::width(candidate, size) <= max_w)
+        .unwrap_or_else(|| "...".to_string())
+}
+
 /// One accent per plugin, in list order, so neighbouring cards differ (the plugins' band colours).
 const ACCENTS: [Color; 8] = [CYAN, AMBER, INDIGO, GREEN, ROSE, Color(0xfff472b6), Color(0xff2dd4bf), Color(0xfffb923c)];
 
@@ -113,6 +129,9 @@ pub struct GuiApp {
     dry_run: bool,
     /// Pixels the list is scrolled down by.
     scroll: f32,
+    /// Pixels the release notes of the selected plugin are scrolled down by, and their full height.
+    notes_scroll: f32,
+    notes_extent: Cell<f32>,
     /// Plugins waiting for Update all, and the one being worked on.
     bulk: VecDeque<usize>,
     bulk_current: Option<usize>,
@@ -439,6 +458,8 @@ impl GuiApp {
             work,
             dry_run,
             scroll: 0.0,
+            notes_scroll: 0.0,
+            notes_extent: Cell::new(0.0),
             bulk: VecDeque::new(),
             bulk_current: None,
             remove_armed: false,
@@ -1163,19 +1184,25 @@ impl GuiApp {
         let notes_bottom = r.y + 364.0;
         let lh = text::line_height(TEXT);
         let mut installer_line = None;
+        let notes_top = y;
         scene.clip_round(Rect::new(r.x, y - 14.0, r.w, notes_bottom - y + 14.0), 0.0);
+        y -= self.notes_scroll;
         let lines: Vec<&str> = detail.lines().skip(5).collect();
         for (k, &line) in lines.iter().enumerate() {
+            // Every line advances y, so the notes' full height is known for the wheel even past the area.
+            let shown = y <= notes_bottom;
             if line.starts_with("Installer:") || line.starts_with("No installer") {
                 installer_line = Some(line);
-            } else if y > notes_bottom {
-                // Past the area: keep reading only for the installer line.
             } else if line.is_empty() {
                 y += 6.0;
             } else if let Some(note) = line.strip_prefix("- ") {
-                scene.fill_ellipse_solid(Scene::ellipse_at(Point::new(x0 + 4.0, y), 3.0), colour);
+                if shown {
+                    scene.fill_ellipse_solid(Scene::ellipse_at(Point::new(x0 + 4.0, y), 3.0), colour);
+                }
                 for wrapped in text::wrap(note, TEXT, r.w - 60.0) {
-                    scene.text(Point::new(x0 + 16.0, y), wrapped, Color(0xffd5dbe5), TEXT, false);
+                    if shown {
+                        scene.text(Point::new(x0 + 16.0, y), wrapped, Color(0xffd5dbe5), TEXT, false);
+                    }
                     y += lh;
                 }
             } else if line.ends_with(':') {
@@ -1183,17 +1210,24 @@ impl GuiApp {
                 if !lines.get(k + 1).is_some_and(|next| !next.is_empty()) {
                     continue;
                 }
-                section(scene, Point::new(x0, y), line.trim_end_matches(':'), colour);
+                if shown {
+                    section(scene, Point::new(x0, y), line.trim_end_matches(':'), colour);
+                }
                 y += 26.0;
             } else if line.starts_with(|c: char| c.is_ascii_digit()) {
-                pill(scene, Point::new(x0, y + 2.0), line, INDIGO);
+                if shown {
+                    pill(scene, Point::new(x0, y + 2.0), line, INDIGO);
+                }
                 y += 28.0;
             } else {
-                scene.text(Point::new(x0, y), line, SUBTLE, TEXT, false);
+                if shown {
+                    scene.text(Point::new(x0, y), line, SUBTLE, TEXT, false);
+                }
                 y += lh;
             }
         }
         scene.pop_clip();
+        self.notes_extent.set(y + self.notes_scroll - notes_top);
         if y > notes_bottom {
             // Notes that run past the area fade out into the panel.
             let under = Color(0xff11161f);
@@ -1216,7 +1250,7 @@ impl GuiApp {
         paint_logo(scene, Point::new(26.0, 20.0), 44.0);
         caps(scene, Point::new(84.0, 30.0), "OpenGrid", CYAN, 12.0);
         bold(scene, Point::new(84.0, 56.0), "Plugin Manager", INK, 26.0, false);
-        let line = text::ellipsize(&self.manager.status_line(), 13.0, 420.0);
+        let line = ellipsize_at_word(&self.manager.status_line(), 13.0, 420.0);
         scene.text(Point::new(layout::MANAGER.right() - text::width(&line, 13.0), 68.0), line, SUBTLE, 13.0, false);
     }
 
@@ -1486,10 +1520,18 @@ impl App for GuiApp {
                 self.scroll = (self.scroll + dy * 24.0).clamp(0.0, self.max_scroll());
                 return true;
             }
+            if layout::NOTES.contains(Point::new(x, y)) {
+                let visible = layout::NOTES.h;
+                let max = (self.notes_extent.get() - visible).max(0.0);
+                let before = self.notes_scroll;
+                self.notes_scroll = (self.notes_scroll + dy * 24.0).clamp(0.0, max);
+                return self.notes_scroll != before;
+            }
         }
         if let Event::MouseDown { x, y } = e {
             if let Some(idx) = self.row_at(x, y) {
                 self.selected = idx;
+                self.notes_scroll = 0.0;
                 self.remove_one_armed = None;
                 self.refresh();
                 return true;
@@ -1541,6 +1583,16 @@ impl App for GuiApp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_header_message_is_cut_between_words() {
+        let full = "Manager 0.2.0: could not check for updates (GitHub answered 404: Not Found)";
+        let cut = ellipsize_at_word(full, 13.0, 420.0);
+        assert!(cut.ends_with("..."), "{cut}");
+        let kept = cut.trim_end_matches("...");
+        assert!(full.starts_with(kept) && full[kept.len()..].starts_with(' '), "cut inside a word: {cut}");
+        assert_eq!(ellipsize_at_word("short", 13.0, 420.0), "short");
+    }
+
     use super::*;
 
     #[test]
