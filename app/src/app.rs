@@ -1482,7 +1482,8 @@ impl App for GuiApp {
         }
         if let Event::MouseWheel { x, y, dy } = e {
             if layout::LIST.contains(Point::new(x, y)) {
-                self.scroll = (self.scroll - dy * 24.0).clamp(0.0, self.max_scroll());
+                // The shell's dy is positive when content moves up (the list scrolls down), so it adds.
+                self.scroll = (self.scroll + dy * 24.0).clamp(0.0, self.max_scroll());
                 return true;
             }
         }

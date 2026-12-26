@@ -550,7 +550,7 @@ fn the_list_scrolls_to_reach_the_last_catalogue_plugin() {
     let last = names.last().unwrap().clone();
 
     for _ in 0..6 {
-        app.event(Event::MouseWheel { x: layout::LIST.x + 60.0, y: 300.0, dy: -50.0 });
+        app.event(Event::MouseWheel { x: layout::LIST.x + 60.0, y: 300.0, dy: 50.0 });
     }
     // The tree is clamped at the bottom, so the last plugin's row sits just above the list's edge.
     click(&mut app, layout::LIST.x + 60.0, layout::LIST.y + layout::LIST.h - 20.0);
