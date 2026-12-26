@@ -1104,11 +1104,13 @@ impl GuiApp {
             } else if line.is_empty() {
                 y += 6.0;
             } else if let Some(note) = line.strip_prefix("- ") {
-                if shown {
-                    scene.fill_ellipse_solid(Scene::ellipse_at(Point::new(x0 + 4.0, y), 3.0), colour);
-                }
-                for wrapped in text::wrap(note, TEXT, r.w - 60.0) {
-                    if shown {
+                // Each wrapped line is culled on its own, so a note that starts above the area still shows
+                // its lines inside it. The bullet dot belongs to the first line.
+                for (j, wrapped) in text::wrap(note, TEXT, r.w - 60.0).into_iter().enumerate() {
+                    if y + lh > top && y <= notes_bottom {
+                        if j == 0 {
+                            scene.fill_ellipse_solid(Scene::ellipse_at(Point::new(x0 + 4.0, y), 3.0), colour);
+                        }
                         scene.text(Point::new(x0 + 16.0, y), wrapped, Color(0xffd5dbe5), TEXT, false);
                     }
                     y += lh;

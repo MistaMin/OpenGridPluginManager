@@ -606,3 +606,70 @@ fn the_release_notes_scroll_to_the_end_and_start_again_on_a_new_plugin() {
     let drawn = notes_drawn(&mut app);
     assert!(drawn.contains(&other_first), "the second plugin's notes start at the top: {drawn}");
 }
+
+/// The notes text drawn in the notes column, with its y position, painting the window once.
+fn notes_lines(app: &mut GuiApp) -> Vec<(f32, String)> {
+    use goodlookindri::scene::{Cmd, Scene};
+    use ogpm_app::app::{HEIGHT, WIDTH};
+    let mut scene = Scene::new();
+    app.paint(&mut scene, WIDTH as f32, HEIGHT as f32);
+    scene
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Text { at, text, .. } if at.x >= layout::DETAIL.x && at.y >= layout::DETAIL.y + 200.0 && at.y < layout::DETAIL.y + 400.0 => {
+                Some((at.y, text.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A note that wraps: every wrapped line that reaches into the notes area must be drawn at every scroll
+/// position, including the one where the note's first line is fully above the area and its second line
+/// is still inside it. The demo's own notes never wrap and overflow together, so the first plugin gets a
+/// release whose first note runs to two lines, followed by many short notes so that the list can scroll
+/// one notch (24 pt) at a time. Notes are 16 pt in a 464 pt column, and the area is 396..520.
+#[test]
+fn a_wrapped_note_keeps_its_visible_lines_while_scrolling() {
+    use goodlookindri_shell::text;
+    let long = "The release notes wrap over two lines in the notes column, so scrolling takes the first line out of the area while the second one stays in it";
+    let lines = text::wrap(long, 16.0, 464.0);
+    assert!(lines.len() >= 2, "the note must wrap: {lines:?}");
+    let lh = text::line_height(16.0);
+    let (top, bottom) = (layout::DETAIL.y + 240.0, layout::DETAIL.y + 364.0);
+
+    let mut highlights = vec![long.to_string()];
+    highlights.extend((1..=12).map(|n| format!("Short note {n}")));
+    let mut plugins = demo::plugins();
+    if let Latest::Ready(release) = &mut plugins[0].latest {
+        release.highlights = highlights;
+        let release = (**release).clone();
+        plugins[0].history = vec![release];
+    }
+    let mut app = GuiApp::demo(plugins, demo::manager(), true);
+    let start = notes_lines(&mut app);
+    let y0 = start.iter().find(|(_, t)| *t == lines[0]).map(|(y, _)| *y).expect("the first line is drawn at the top");
+
+    let mut window_hits = 0;
+    for k in 0..8 {
+        let drawn = notes_lines(&mut app);
+        let scrolled = y0 - 24.0 * k as f32;
+        for (j, line) in lines.iter().enumerate() {
+            let y = scrolled + j as f32 * lh;
+            let visible = y + lh > top && y <= bottom;
+            if j == 1 && y - lh <= top && y + lh > top {
+                window_hits += 1;
+            }
+            if visible {
+                assert!(
+                    drawn.iter().any(|(dy, t)| t == line && (dy - y).abs() < 0.5),
+                    "wrapped line {j} is inside the area at scroll {} but not drawn: {drawn:?}",
+                    24 * k
+                );
+            }
+        }
+        app.event(Event::MouseWheel { x: layout::DETAIL.x + 100.0, y: layout::DETAIL.y + 294.0, dy: 1.0 });
+    }
+    assert!(window_hits >= 1, "no scroll position put the first line fully above the area with the second still in it");
+}
