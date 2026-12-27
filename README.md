@@ -40,7 +40,8 @@ plugins on the site appear by themselves.
 - **Install** or **Update** downloads the installer, checks its SHA-256 against the release, and
   installs it. The file is kept only if the check passes.
 - **Update all** updates every plugin that has an update, one after the other.
-- **Remove selected** and **Remove all** delete installed plugins. Both ask you to press again.
+- **Remove selected** and **Remove all** delete installed plugins. Both first show what they
+  will delete; nothing is removed until you click the red button in that question.
 - The manager updates itself the same way (the button at the top right).
 - **Check now** asks the site again; the manager also checks every half hour while it is open.
 

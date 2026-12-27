@@ -558,6 +558,157 @@ fn the_list_scrolls_to_reach_the_last_catalogue_plugin() {
     assert!(detail.starts_with(&last), "expected {last}, got {detail}");
 }
 
+/// Two installed plugins on a Mac, whatever the host, in a dry run: a confirmed removal shows as
+/// "(dry run) would remove" in the status line and deletes nothing.
+fn removal_app() -> GuiApp {
+    let release = local_release("http://unused", "a".repeat(64), 1);
+    let first = plugin_with(release.clone(), "1.0");
+    let mut second = plugin_with(release, "1.0");
+    second.name = "Other".into();
+    let (work, rx) = channel_work(Arc::new(Client::new("ogpm-flows")), Arc::new(Roots::new(vec![])), PathBuf::from("/nowhere"), MAC);
+    GuiApp::with_work(vec![first, second], manager_for("x/y"), work, rx, true)
+}
+
+const REMOVE_BUTTONS: [goodlookindri::scene::Rect; 2] = [layout::REMOVE_ONE, layout::REMOVE_ALL];
+
+/// The events carry no time, so only where the second click lands can tell it from a deliberate one:
+/// repeated clicks on one spot must not confirm, however slowly they come.
+#[test]
+fn repeated_clicks_on_a_remove_button_never_confirm() {
+    for button in REMOVE_BUTTONS {
+        for pause in [0.0, 0.5, 5.0] {
+            let mut app = removal_app();
+            for _ in 0..4 {
+                press(&mut app, button);
+                app.event(Event::Tick { dt: pause });
+            }
+            assert!(!app.status().contains("would remove"), "{button:?}, {pause} s apart: {}", app.status());
+        }
+    }
+}
+
+#[test]
+fn a_remove_button_acts_on_release_and_sliding_off_cancels() {
+    for (button, id) in [(layout::REMOVE_ONE, id::REMOVE_ONE), (layout::REMOVE_ALL, id::REMOVE_ALL)] {
+        let mut app = removal_app();
+        let (idle, status) = (app.button_label(id), app.status().to_string());
+        let (x, y) = layout::centre(button);
+        app.event(Event::MouseDown { x, y });
+        assert_eq!(app.button_label(id), idle, "nothing happens before the release");
+        app.event(Event::MouseMove { x: 300.0, y: 710.0 });
+        app.event(Event::MouseUp { x: 300.0, y: 710.0 });
+        assert_eq!((app.button_label(id), app.status()), (idle.clone(), status.as_str()), "released off the button");
+        press(&mut app, button);
+        assert_ne!(app.button_label(id), idle, "a full click asks");
+    }
+}
+
+#[test]
+fn choosing_another_plugin_takes_the_question_and_its_warning_back() {
+    for (button, id) in [(layout::REMOVE_ONE, id::REMOVE_ONE), (layout::REMOVE_ALL, id::REMOVE_ALL)] {
+        let mut app = removal_app();
+        let (idle, status) = (app.button_label(id), app.status().to_string());
+        press(&mut app, button);
+        assert_ne!(app.button_label(id), idle);
+        click(&mut app, row(1).0, row(1).1);
+        assert_eq!((app.button_label(id), app.status()), (idle, status.as_str()));
+    }
+}
+
+#[test]
+fn the_question_names_what_goes_and_its_own_button_confirms() {
+    for (button, id, title, confirm, paths) in [
+        (layout::REMOVE_ONE, id::REMOVE_ONE, "Remove Demo?", "Remove Demo", 1),
+        (layout::REMOVE_ALL, id::REMOVE_ALL, "Remove all plugins?", "Remove 2 plugin(s)", 2),
+    ] {
+        let mut app = removal_app();
+        assert_eq!(app.text(id::QUESTION), None);
+        press(&mut app, layout::CONFIRM);
+        assert_eq!(app.status(), "", "the confirm button is not there until something is asked");
+
+        press(&mut app, button);
+        let question = app.text(id::QUESTION).unwrap();
+        assert!(question.starts_with(title) && question.contains(&format!("{paths} ")), "{question}");
+        assert_eq!(app.button_label(id).unwrap(), "Confirm above");
+        assert_eq!(app.button_label(id::CONFIRM).unwrap(), confirm);
+        press(&mut app, layout::CONFIRM);
+        assert!(app.status().starts_with(&format!("(dry run) would remove {paths} folder(s)")), "{}", app.status());
+        assert_eq!(app.text(id::QUESTION), None);
+    }
+}
+
+#[test]
+fn a_press_that_starts_on_another_button_does_not_confirm() {
+    let mut app = removal_app();
+    press(&mut app, layout::REMOVE_ONE);
+    for from in [layout::REMOVE_ONE, layout::CANCEL] {
+        let ((x, y), (to_x, to_y)) = (layout::centre(from), layout::centre(layout::CONFIRM));
+        app.event(Event::MouseDown { x, y });
+        app.event(Event::MouseMove { x: to_x, y: to_y });
+        app.event(Event::MouseUp { x: to_x, y: to_y });
+        assert_eq!(app.status(), "");
+        assert!(app.text(id::QUESTION).is_some(), "still asking");
+    }
+}
+
+#[test]
+fn cancel_and_every_other_action_take_the_question_back() {
+    for (asking, id) in [(layout::REMOVE_ONE, id::REMOVE_ONE), (layout::REMOVE_ALL, id::REMOVE_ALL)] {
+        for other in [layout::CANCEL, layout::CHECK, layout::UPDATE_ALL, layout::ACTION, layout::MANAGER] {
+            let mut app = GuiApp::demo(demo::plugins(), demo::manager(), true);
+            let idle = app.button_label(id);
+            press(&mut app, asking);
+            assert!(app.text(id::QUESTION).is_some());
+            press(&mut app, other);
+            assert_eq!((app.text(id::QUESTION), app.button_label(id)), (None, idle), "{other:?}");
+        }
+    }
+    // The other remove button asks its own question instead.
+    let mut app = removal_app();
+    press(&mut app, layout::REMOVE_ALL);
+    press(&mut app, layout::REMOVE_ONE);
+    assert!(app.text(id::QUESTION).unwrap().starts_with("Remove Demo?"));
+    assert_eq!(app.button_label(id::REMOVE_ALL).unwrap(), "Remove all");
+}
+
+/// A shaky or drifting second click must not reach the confirm button either.
+#[test]
+fn the_confirm_button_is_well_away_from_both_remove_buttons() {
+    for button in REMOVE_BUTTONS {
+        assert!(button.y - layout::CONFIRM.bottom() >= 40.0, "{button:?}");
+        assert!(!layout::QUESTION.contains(goodlookindri::scene::Point::new(button.x, button.y)), "{button:?}");
+    }
+}
+
+// Runs the generated shell script on temporary folders, so any Unix host runs it.
+#[cfg(unix)]
+#[test]
+fn a_confirmed_removal_deletes_the_named_plugin_and_no_other() {
+    const LINUX: Machine = Machine { platform: Platform::Linux, cpu: Arch::X64, os: [2, 39, 0] };
+    let scratch = tempfile::tempdir().unwrap();
+    let release = local_release("http://unused", "a".repeat(64), 1);
+    let mut plugins = vec![plugin_with(release.clone(), "1.0"), plugin_with(release, "1.0")];
+    let folders = [scratch.path().join("Demo.vst3"), scratch.path().join("Other.vst3")];
+    for (plugin, folder) in plugins.iter_mut().zip(&folders) {
+        std::fs::create_dir(folder).unwrap();
+        plugin.installed.as_mut().unwrap().bundles[0].path = folder.clone();
+    }
+    let client = Client::new("ogpm-flows").with_api_base("http://127.0.0.1:9");
+    let (mut work, rx) = channel_work(Arc::new(client), Arc::new(Roots::new(vec![])), scratch.path().join("downloads"), LINUX);
+    work.install_root = scratch.path().to_path_buf();
+    work.elevate = false;
+    let mut app = GuiApp::with_work(plugins, manager_for("x/y"), work, rx, false);
+
+    press(&mut app, layout::REMOVE_ONE);
+    press(&mut app, layout::REMOVE_ONE);
+    assert_eq!(app.button_label(id::REMOVE_ONE).unwrap(), "Confirm above");
+    assert!(folders[0].exists(), "only asked");
+    press(&mut app, layout::CONFIRM);
+    assert_eq!(app.button_label(id::REMOVE_ONE).unwrap(), "Removing...");
+    pump_until(&mut app, "the removal", |a| a.button_label(id::REMOVE_ONE).unwrap() != "Removing...");
+    assert!(!folders[0].exists() && folders[1].exists(), "{}", app.status());
+}
+
 /// The text drawn inside the release-notes area, joined with spaces, after painting the window.
 fn notes_drawn(app: &mut GuiApp) -> String {
     use goodlookindri::scene::{Cmd, Scene};
@@ -672,4 +823,19 @@ fn a_wrapped_note_keeps_its_visible_lines_while_scrolling() {
         app.event(Event::MouseWheel { x: layout::DETAIL.x + 100.0, y: layout::DETAIL.y + 294.0, dy: 1.0 });
     }
     assert!(window_hits >= 1, "no scroll position put the first line fully above the area with the second still in it");
+}
+
+/// The question covers the release notes: the wheel over it must not scroll them out of sight.
+#[test]
+fn the_wheel_does_not_scroll_the_notes_behind_the_question() {
+    let mut app = GuiApp::demo(demo::plugins(), demo::manager(), true);
+    let before = notes_drawn(&mut app);
+    let (x, y) = layout::centre(layout::NOTES);
+    press(&mut app, layout::REMOVE_ONE);
+    notes_drawn(&mut app);
+    app.event(Event::MouseWheel { x, y, dy: 2.0 });
+    press(&mut app, layout::CANCEL);
+    assert_eq!(notes_drawn(&mut app), before);
+    app.event(Event::MouseWheel { x, y, dy: 2.0 });
+    assert_ne!(notes_drawn(&mut app), before, "without the question they scroll");
 }

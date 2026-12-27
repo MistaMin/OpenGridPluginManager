@@ -39,10 +39,14 @@ pub mod id {
     pub const UPDATE_ALL: u32 = 7;
     pub const REMOVE_ALL: u32 = 8;
     pub const REMOVE_ONE: u32 = 9;
-    /// Text accessors: the detail panel, the status line and the manager line.
+    /// The two buttons of the removal question.
+    pub const CONFIRM: u32 = 10;
+    pub const CANCEL: u32 = 11;
+    /// Text accessors: the detail panel, the status line, the manager line and the removal question.
     pub const DETAIL: u32 = 20;
     pub const STATUS: u32 = 21;
     pub const MANAGER_LINE: u32 = 22;
+    pub const QUESTION: u32 = 23;
 }
 
 /// Where everything sits, in window points. Tests click these positions.
@@ -62,6 +66,11 @@ pub mod layout {
     pub const STATUS: Rect = Rect { x: 24.0, y: 638.0, w: 640.0, h: 44.0 };
     pub const REMOVE_ALL: Rect = Rect { x: 676.0, y: 638.0, w: 148.0, h: 44.0 };
     pub const QUIT: Rect = Rect { x: 836.0, y: 638.0, w: 100.0, h: 44.0 };
+    /// The removal question, over the detail panel. It stays clear of both remove buttons, and
+    /// Cancel is its button nearest to them, so a repeated click on one of those never confirms.
+    pub const QUESTION: Rect = Rect { x: 432.0, y: 292.0, w: 484.0, h: 236.0 };
+    pub const CONFIRM: Rect = Rect { x: 452.0, y: 472.0, w: 264.0, h: 44.0 };
+    pub const CANCEL: Rect = Rect { x: 728.0, y: 472.0, w: 168.0, h: 44.0 };
     pub const FOOTER_Y: f32 = 724.0;
     /// Each plugin is one card; a card starts every `CARD_SPAN` points.
     pub const CARD_H: f32 = 64.0;
@@ -135,10 +144,10 @@ pub struct GuiApp {
     /// Plugins waiting for Update all, and the one being worked on.
     bulk: VecDeque<usize>,
     bulk_current: Option<usize>,
-    /// Remove all asks twice: the first press arms it, the second runs it.
-    remove_armed: bool,
-    /// Remove selected asks twice too. This holds the plugin the first press armed.
-    remove_one_armed: Option<usize>,
+    /// The removal being asked about, until it is confirmed or taken back.
+    question: Option<Question>,
+    /// The removal button the mouse went down on: those act on release over the same button.
+    pressed: Option<u32>,
     removing: bool,
     /// When the plugins were last checked, for the periodic re-check.
     last_check: std::time::Instant,
@@ -147,6 +156,19 @@ pub struct GuiApp {
     /// Current display scale and offset for scale-to-fit layouts.
     view_scale: f32,
     view_offset: (f32, f32),
+}
+
+/// What Remove selected or Remove all asks before anything is deleted.
+struct Question {
+    /// The button that asked.
+    button: u32,
+    title: String,
+    text: String,
+    /// The label of the button that confirms.
+    confirm: String,
+    /// The status line while the removal runs.
+    running: String,
+    paths: Vec<std::path::PathBuf>,
 }
 
 /// Options that come from the command line and the environment.
@@ -242,9 +264,11 @@ enum Look {
     Go,
     Plain,
     Danger,
-    /// A removal waiting for its second press.
-    Armed,
+    /// Confirms a removal.
+    Confirm,
     Off,
+    /// Not in the window now: neither drawn nor clickable.
+    Hidden,
 }
 
 /// A button the window draws itself.
@@ -264,6 +288,8 @@ fn build_buttons() -> Vec<Button> {
         b(id::UPDATE_ALL, layout::UPDATE_ALL, "Update all", Look::Go),
         b(id::REMOVE_ALL, layout::REMOVE_ALL, "Remove all", Look::Danger),
         b(id::REMOVE_ONE, layout::REMOVE_ONE, "Remove selected", Look::Danger),
+        b(id::CONFIRM, layout::CONFIRM, "", Look::Hidden),
+        b(id::CANCEL, layout::CANCEL, "Cancel", Look::Hidden),
         b(id::QUIT, layout::QUIT, "Quit", Look::Plain),
         b(id::MANAGER, layout::MANAGER, "Checking...", Look::Plain),
     ]
@@ -367,12 +393,13 @@ fn paint_button(scene: &mut Scene, b: &Button, hover: bool) {
     let (fill, edge, ink) = match b.look {
         Look::Primary => (CYAN, CYAN, DARK_INK),
         Look::Go => (GREEN, GREEN, DARK_INK),
-        Look::Armed => (ROSE, ROSE, DARK_INK),
+        Look::Confirm => (ROSE, ROSE, DARK_INK),
         Look::Plain => (RAISED, if hover { CYAN } else { EDGE_STRONG }, INK),
         Look::Danger => (alpha(ROSE, if hover { 0x30 } else { 0x14 }), alpha(ROSE, 0x90), ROSE),
         Look::Off => (SURFACE, EDGE, SUBTLE),
+        Look::Hidden => return,
     };
-    if matches!(b.look, Look::Primary | Look::Go | Look::Armed) {
+    if matches!(b.look, Look::Primary | Look::Go | Look::Confirm) {
         // The site's glow under its primary buttons, stronger under the pointer.
         scene.fill_round(r.expanded(if hover { 5.0 } else { 3.0 }), 12.0, alpha(fill, if hover { 0x50 } else { 0x28 }), alpha(fill, 0x10), true);
         let top = shade(fill, if hover { 1.15 } else { 1.05 });
@@ -462,8 +489,8 @@ impl GuiApp {
             notes_max: Cell::new(0.0),
             bulk: VecDeque::new(),
             bulk_current: None,
-            remove_armed: false,
-            remove_one_armed: None,
+            question: None,
+            pressed: None,
             removing: false,
             last_check: std::time::Instant::now(),
             phase: 0.0,
@@ -522,12 +549,14 @@ impl GuiApp {
         &self.status
     }
 
-    /// The text behind a text id: the detail panel, the status line or the manager line.
+    /// The text behind a text id: the detail panel, the status line, the manager line, or the
+    /// removal question while there is one.
     pub fn text(&self, widget: u32) -> Option<String> {
         match widget {
             id::DETAIL => self.selected_plugin().map(|p| p.detail(self.machine)),
             id::STATUS => Some(self.status.clone()),
             id::MANAGER_LINE => Some(self.manager.status_line()),
+            id::QUESTION => self.question.as_ref().map(|q| format!("{}\n{}", q.title, q.text)),
             _ => None,
         }
     }
@@ -551,7 +580,7 @@ impl GuiApp {
 
     fn button_at(&self, x: f32, y: f32) -> Option<u32> {
         let p = Point::new(x, y);
-        self.buttons.iter().find(|b| b.rect.contains(p)).map(|b| b.id)
+        self.buttons.iter().find(|b| b.look != Look::Hidden && b.rect.contains(p)).map(|b| b.id)
     }
 
     /// Applies one background result. The tick does this for every message that has arrived.
@@ -609,33 +638,37 @@ impl GuiApp {
 
         let machine = self.machine;
         let installed = self.plugins.iter().filter(|p| !p.bundle_paths().is_empty() && p.installer(machine).is_some()).count();
+        let asking = self.question.as_ref().map(|q| q.button);
         let remove_label = if self.removing {
-            "Removing...".into()
-        } else if self.remove_armed {
-            format!("Confirm remove ({installed})")
+            "Removing..."
+        } else if asking == Some(id::REMOVE_ALL) {
+            "Confirm above"
         } else {
-            "Remove all".into()
+            "Remove all"
         };
-        self.set_label(id::REMOVE_ALL, remove_label);
-        let removal = |installed: bool, armed: bool| match (installed, armed) {
-            (false, _) => Look::Off,
-            (true, true) => Look::Armed,
-            (true, false) => Look::Danger,
-        };
-        self.set_look(id::REMOVE_ALL, removal(installed > 0 && !self.removing, self.remove_armed));
+        self.set_label(id::REMOVE_ALL, remove_label.into());
+        // The button that asked does nothing until its question is answered or taken back.
+        let removal = |on: bool| if on { Look::Danger } else { Look::Off };
+        self.set_look(id::REMOVE_ALL, removal(installed > 0 && !self.removing && asking != Some(id::REMOVE_ALL)));
 
         let selected_installed = self.selected_plugin().is_some_and(|p| !p.bundle_paths().is_empty());
         let remove_one_label = if self.removing {
-            "Removing...".into()
+            "Removing..."
+        } else if asking == Some(id::REMOVE_ONE) {
+            "Confirm above"
         } else if !selected_installed {
-            "Not installed".into()
-        } else if self.remove_one_armed == Some(self.selected) {
-            "Confirm remove".into()
+            "Not installed"
         } else {
-            "Remove selected".into()
+            "Remove selected"
         };
-        self.set_label(id::REMOVE_ONE, remove_one_label);
-        self.set_look(id::REMOVE_ONE, removal(selected_installed && !self.removing, self.remove_one_armed == Some(self.selected)));
+        self.set_label(id::REMOVE_ONE, remove_one_label.into());
+        self.set_look(id::REMOVE_ONE, removal(selected_installed && !self.removing && asking != Some(id::REMOVE_ONE)));
+
+        let confirm = self.question.as_ref().map(|q| q.confirm.clone());
+        let shown = |look| if confirm.is_some() { look } else { Look::Hidden };
+        self.set_look(id::CONFIRM, shown(Look::Confirm));
+        self.set_look(id::CANCEL, shown(Look::Plain));
+        self.set_label(id::CONFIRM, confirm.unwrap_or_default());
     }
 
     /// Plugins with an update or install that Update all can do now.
@@ -823,6 +856,12 @@ impl GuiApp {
     }
 
     fn press(&mut self, button: u32) {
+        if self.question.as_ref().is_some_and(|q| q.button == button) {
+            // The rest of a double-click on the button that asked: the question stays as it is.
+            return;
+        }
+        // Every other button answers the question or takes it back.
+        let question = self.question.take();
         match button {
             id::CHECK => {
                 if self.work.is_some() {
@@ -861,6 +900,12 @@ impl GuiApp {
             }
             id::REMOVE_ALL => self.remove_all(),
             id::REMOVE_ONE => self.remove_selected(),
+            id::CONFIRM => {
+                if let Some(q) = question {
+                    self.remove(q);
+                }
+            }
+            id::CANCEL => {}
             id::MANAGER => {
                 let plan = self.manager.action(self.machine);
                 let release = self.manager.release().cloned();
@@ -883,73 +928,65 @@ impl GuiApp {
         self.refresh();
     }
 
-    /// Remove all: the first press arms it and names what it will remove; the second removes the
-    /// bundle folders of every OpenGrid plugin that is installed, after the administrator prompt.
+    /// Remove all: asks about the bundle folders of every OpenGrid plugin that is installed.
     fn remove_all(&mut self) {
         // Only plugins with a published installer for this system are removed, so every removed
         // plugin can be reinstalled from the site. The scan already limits bundles to the system folders.
         let machine = self.machine;
         let (reinstallable, kept): (Vec<&Plugin>, Vec<&Plugin>) =
             self.plugins.iter().filter(|p| !p.bundle_paths().is_empty()).partition(|p| p.installer(machine).is_some());
-        let kept_names: Vec<String> = kept.iter().map(|p| p.name.clone()).collect();
+        let names = |list: &[&Plugin]| list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
         let paths: Vec<std::path::PathBuf> = reinstallable.iter().flat_map(|p| p.bundle_paths()).collect();
         if self.removing {
             return;
         }
         if paths.is_empty() {
-            self.remove_armed = false;
-            self.status = if kept_names.is_empty() {
+            self.status = if kept.is_empty() {
                 "No OpenGrid plugins are installed.".into()
             } else {
-                format!("Not removed, no published installer for this system: {}.", kept_names.join(", "))
+                format!("Not removed, no published installer for this system: {}.", names(&kept))
             };
             return;
         }
-        if !self.remove_armed {
-            self.remove_armed = true;
-            let skipped = if kept_names.is_empty() { String::new() } else { format!(" Kept (no published installer): {}.", kept_names.join(", ")) };
-            self.status = format!("Press Remove all again to delete {} plugin folder(s) from the plug-in folders.{skipped}", paths.len());
-            return;
-        }
-        self.remove_armed = false;
-        if self.dry_run {
-            self.status = format!("(dry run) would remove {} folder(s): {}", paths.len(), paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
-            return;
-        }
-        let Some(work) = self.work.clone() else {
-            self.status = "Demo data: removal is off in this mode.".into();
-            return;
-        };
-        self.removing = true;
-        self.status = format!("Removing {} plugin folder(s). Approve the system prompt.", paths.len());
-        tasks::remove_bundles(&work, paths);
+        let skipped = if kept.is_empty() { String::new() } else { format!(" Kept (no published installer): {}.", names(&kept)) };
+        self.question = Some(Question {
+            button: id::REMOVE_ALL,
+            title: "Remove all plugins?".into(),
+            text: format!("This deletes {} plugin folder(s) from the plug-in folders: {}.{skipped}", paths.len(), names(&reinstallable)),
+            confirm: format!("Remove {} plugin(s)", reinstallable.len()),
+            running: format!("Removing {} plugin folder(s). Approve the system prompt.", paths.len()),
+            paths,
+        });
     }
 
-    /// Remove selected: the first press arms it and names the plugin, the second removes that
-    /// plugin's bundle folders, after the administrator prompt where one is needed.
+    /// Remove selected: asks about the selected plugin's bundle folders.
     fn remove_selected(&mut self) {
         if self.removing {
             return;
         }
-        let machine = self.machine;
         let Some(p) = self.selected_plugin() else { return };
         let name = p.name.clone();
         let paths = p.bundle_paths();
-        let reinstallable = p.installer(machine).is_some();
         if paths.is_empty() {
-            self.remove_one_armed = None;
             self.status = format!("{name} is not installed.");
             return;
         }
-        if self.remove_one_armed != Some(self.selected) {
-            self.remove_one_armed = Some(self.selected);
-            let warning = if reinstallable { String::new() } else { " It has no published installer for this system, so it cannot be reinstalled from here.".into() };
-            self.status = format!("Press Remove selected again to delete {} {name} folder(s) from the plug-in folders.{warning}", paths.len());
-            return;
-        }
-        self.remove_one_armed = None;
+        let warning = if p.installer(self.machine).is_some() { "" } else { " It has no published installer for this system, so it cannot be reinstalled from here." };
+        self.question = Some(Question {
+            button: id::REMOVE_ONE,
+            title: format!("Remove {name}?"),
+            text: format!("This deletes {} {name} folder(s) from the plug-in folders.{warning}", paths.len()),
+            confirm: format!("Remove {name}"),
+            running: format!("Removing {name} ({} folder(s)). Approve the system prompt.", paths.len()),
+            paths,
+        });
+    }
+
+    /// Deletes exactly the folders a confirmed question named, after the administrator prompt where
+    /// one is needed.
+    fn remove(&mut self, q: Question) {
         if self.dry_run {
-            self.status = format!("(dry run) would remove {} folder(s): {}", paths.len(), paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+            self.status = format!("(dry run) would remove {} folder(s): {}", q.paths.len(), q.paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
             return;
         }
         let Some(work) = self.work.clone() else {
@@ -957,8 +994,8 @@ impl GuiApp {
             return;
         };
         self.removing = true;
-        self.status = format!("Removing {name} ({} folder(s)). Approve the system prompt.", paths.len());
-        tasks::remove_bundles(&work, paths);
+        self.status = q.running;
+        tasks::remove_bundles(&work, q.paths);
     }
 
     fn start_download(&mut self, target: Target, repo: &str, version: &Version, installer: Option<ogpm_manifest::Asset>) {
@@ -1257,6 +1294,31 @@ impl GuiApp {
         scene.pop_clip();
     }
 
+    /// The removal question over the detail panel; its two buttons are drawn with the others.
+    fn paint_question(&self, scene: &mut Scene) {
+        let Some(q) = &self.question else { return };
+        let r = layout::QUESTION;
+        scene.fill_round(r, 12.0, RAISED, SURFACE, true);
+        scene.stroke_round(r, 12.0, ROSE, 1.5);
+        let (x, w) = (r.x + 20.0, r.w - 40.0);
+        bold(scene, Point::new(x, r.y + 28.0), text::ellipsize(&q.title, 20.0, w), INK, 20.0, false);
+        let lh = text::line_height(TEXT);
+        let hint_y = layout::CONFIRM.y - 22.0;
+        let first = r.y + 58.0;
+        let room = ((hint_y - first) / lh) as usize;
+        let mut lines = text::wrap(&q.text, TEXT, w);
+        if lines.len() > room {
+            // More names than fit: the last line that does ends in dots.
+            let rest = lines.split_off(room - 1).join(" ");
+            lines.push(text::ellipsize(&rest, TEXT, w));
+        }
+        for (k, line) in lines.into_iter().enumerate() {
+            scene.text(Point::new(x, first + lh * k as f32), line, Color(0xffd5dbe5), TEXT, false);
+        }
+        let hint = format!("Nothing is removed until you click \"{}\" here.", q.confirm);
+        scene.text(Point::new(x, hint_y), text::ellipsize(&hint, SMALL, w), ROSE, SMALL, false);
+    }
+
     fn paint_header(&self, scene: &mut Scene) {
         let w = WIDTH as f32;
         scene.fill_rect(Rect::new(0.0, 0.0, w, layout::HEADER_H), Color(0xe6131823), Color(0xe60e121b), true);
@@ -1474,6 +1536,7 @@ impl GuiApp {
         self.paint_counts(scene);
         self.paint_list(scene);
         self.paint_detail(scene);
+        self.paint_question(scene);
         self.paint_status(scene);
         for b in &self.buttons {
             paint_button(scene, b, self.hover == Some(b.id));
@@ -1534,7 +1597,8 @@ impl App for GuiApp {
                 self.scroll = (self.scroll + dy * 24.0).clamp(0.0, self.max_scroll());
                 return true;
             }
-            if layout::NOTES.contains(Point::new(x, y)) {
+            // The removal question covers the notes, so they stay put under it.
+            if self.question.is_none() && layout::NOTES.contains(Point::new(x, y)) {
                 let max = self.notes_max.get();
                 let before = self.notes_scroll;
                 self.notes_scroll = (self.notes_scroll.min(max) + dy * 24.0).clamp(0.0, max);
@@ -1542,10 +1606,11 @@ impl App for GuiApp {
             }
         }
         if let Event::MouseDown { x, y } = e {
+            self.pressed = None;
             if let Some(idx) = self.row_at(x, y) {
                 self.selected = idx;
                 self.notes_scroll = 0.0;
-                self.remove_one_armed = None;
+                self.question = None;
                 self.refresh();
                 return true;
             }
@@ -1558,12 +1623,17 @@ impl App for GuiApp {
         }
         if let Event::MouseDown { x, y } = e {
             if let Some(button) = self.button_at(x, y) {
-                if button != id::REMOVE_ALL {
-                    self.remove_armed = false;
+                if matches!(button, id::REMOVE_ALL | id::REMOVE_ONE | id::CONFIRM | id::CANCEL) {
+                    self.pressed = Some(button);
+                    return false;
                 }
-                if button != id::REMOVE_ONE {
-                    self.remove_one_armed = None;
-                }
+                self.press(button);
+                return true;
+            }
+        }
+        if let Event::MouseUp { x, y } = e {
+            // Released anywhere else, the press is taken back.
+            if let Some(button) = self.pressed.take().filter(|&b| self.button_at(x, y) == Some(b)) {
                 self.press(button);
                 return true;
             }
